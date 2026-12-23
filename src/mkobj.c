@@ -2394,7 +2394,9 @@ place_object(struct obj *otmp, coordxy x, coordxy y)
 
     /* if placed outside of shop, no_charge is no longer applicable */
     if (level_status.shkready && otmp->no_charge && !costly_spot(x, y)
-        && !costly_adjacent(find_objowner(otmp, x, y), x, y))
+        && !costly_adjacent(find_objowner(otmp, x, y), x, y)
+        /* the shopkeeper may be out after another hero */
+        && (gh.nheroes == 1 || !*in_rooms(x, y, SHOPBASE)))
         otmp->no_charge = 0;
 
     /* add to floor chain */

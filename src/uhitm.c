@@ -458,6 +458,16 @@ do_attack(struct monst *mtmp)
      * 07/92) then we assume that you're not trying to attack. Instead,
      * you'll usually just swap places if this is a movement command
      */
+    /* Somebody who is running or travelling doesn't mean to attack another
+       hero.  Being asked would be repeated at every step, without end if the
+       question is cancelled because there is no player to answer it. */
+    if (svc.context.mv && !svc.context.forcefight
+        && hero_of_proxy(mtmp) >= 0 && canspotmon(mtmp)) {
+        You("stop.  %s is in the way!", Monnam(mtmp));
+        nomul(0);
+        svc.context.move = 0;
+        return TRUE;
+    }
     /* Intelligent chaotic weapons (Stormbringer) want blood */
     if (is_safemon(mtmp) && !svc.context.forcefight
         && hero_of_proxy(mtmp) < 0) { /* heroes don't swap places */

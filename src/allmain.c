@@ -884,6 +884,10 @@ hero_input_phase(void)
 
     u.umoved = FALSE;
 
+    /* without a player all questions are cancelled, and something that takes
+       several moves might ask the same one for ever */
+    if (gm.multi > 0 && is_hero_unattended())
+        nomul(0);
     if (gm.multi > 0) {
         lookaround();
         runmode_delay_output();

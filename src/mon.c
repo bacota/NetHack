@@ -2753,10 +2753,19 @@ mon_leaving_level(struct monst *mon)
 
     /* to prevent an infinite relobj-flooreffects-hmon-killed loop */
     mon->mtrapped = 0;
-    unstuck(mon); /* mon is not swallowing or holding you nor held by you */
+    if (gh.nheroes > 1 && onmap && !mon->wormno) {
+        /* a hero who has been inside is left where it was; if that were
+           still occupied, they might not find any other place */
+        remove_monster(mx, my);
+        unstuck(mon);
+    } else {
+        unstuck(mon); /* mon is not swallowing or holding you nor held by
+                         you */
+    }
 
     /* vault guard might be at <0,0> */
-    if (onmap || mon == svl.level.monsters[0][0]) {
+    if ((onmap && svl.level.monsters[mx][my] == mon)
+        || mon == svl.level.monsters[0][0]) {
         if (mon->wormno)
             remove_worm(mon);
         else

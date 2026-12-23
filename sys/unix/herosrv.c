@@ -721,6 +721,17 @@ hero_is_auto(void)
             && !program_state.done_hup);
 }
 
+/* does nobody answer the active hero's questions? */
+boolean
+is_hero_unattended(void)
+{
+    if (!is_hero_server)
+        return FALSE;
+    server_poll((struct hero_slot *) 0, 0);
+    return (slots[gh.active_hero].is_auto || control_fd < 0
+            || program_state.done_hup);
+}
+
 static void
 aside_send(int i, boolean on)
 {

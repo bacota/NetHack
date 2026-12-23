@@ -85,6 +85,7 @@ struct hero_extra {
 #define is_hero_server FALSE
 #define hero_attacked() /*empty*/
 #define hero_is_auto() FALSE
+#define is_hero_unattended() FALSE
 #endif
 
 #endif /* HERO_H */

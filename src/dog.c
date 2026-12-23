@@ -803,7 +803,7 @@ keep_mon_accessible(struct monst *mon)
 staticfn boolean
 is_follower(struct monst *mtmp)
 {
-    if (gh.nheroes == 1)
+    if (gh.nheroes == 1 || mtmp == u.usteed)
         return TRUE;
     if (!is_hero_playing(gh.active_hero)
         || (mtmp->mtame && !is_own_pet(mtmp)))

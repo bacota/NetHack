@@ -71,6 +71,7 @@ and `NH_TESTSEEDS` says how many.
 | `regression` | games with one hero are exactly those of the original |
 | `classification` | every variable of the core is known to belong to a hero, a level or the game |
 | `engine` | the engine's server mode, without a server |
+| `connection` | however the server disappears, the engine saves the game and ends |
 | `server` | the server with real engines |
 | `heroes` | games with several heroes, fuzzed and played by scripted clients |
 | `scenes` | what heroes do to each other, played by script in wizard mode |

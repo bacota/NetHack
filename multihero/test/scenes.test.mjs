@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import { buildEngine } from './lib/build.mjs';
 import { Scene } from './lib/scene.mjs';
+import { goNextTo, senseMonsters } from './lib/wizard.mjs';
 
 let build;
 before(async () => { build = await buildEngine({ name: 'current' }); });
@@ -41,6 +42,39 @@ describe('heroes against each other', { concurrency: Math.max(2, os.availablePar
         assert.match(s.heard(0), /Really attack Bob\?/);
         assert.equal(s.status(1).hp, hp);
         assert.doesNotMatch(s.heard(1), /Alice/);
+    });
+
+    scene('somebody who runs into another hero stops', async (s) => {
+        const key = await s.direction(0, 1);
+        await s.play(0, key.toUpperCase());
+        assert.match(s.heard(0), /You stop\.\s+Bob is in the way!/);
+        assert.doesNotMatch(s.heard(0), /Really attack/);
+        // also without a player: the others can go on
+        await s.play(0, '20s');
+        s.setAutomatic(0, true);
+        const turn = () => Number(/T:(\d+)/.exec(s.screen(1))[1]);
+        const before = turn();
+        for (let i = 0; i < 5; i++)
+            await s.play(1, 's');
+        assert.ok(turn() >= before + 4, `turn ${before}, then ${turn()}`);
+    });
+
+    scene('nobody can ride the pony of somebody else', async (s) => {
+        const pony = { name: /pony/ };
+        await senseMonsters(s, 0);
+        await senseMonsters(s, 1);
+        const key = await goNextTo(s, 0, pony);
+        assert.ok(key, s.screen(0));
+        await s.play(0, `#ride\n${key}`, [[/Force the mount/, 'y']]);
+        assert.match(s.heard(0), /I think .*pony would mind/);
+        const own = await goNextTo(s, 1, pony);
+        await s.play(1, `#ride\n${own}`, [[/Force the mount/, 'y']]);
+        assert.match(s.screen(1), /[Rr]iding|Ride/);
+    }, {
+        choices: [{}, {
+            name: 'Kay', role: 'Knight', align: 'lawful',
+            options: '!legacy,!tutorial,!tips,!autopickup,time,!safe_wait',
+        }],
     });
 
     scene('one hero kills another and gets the experience', async (s) => {

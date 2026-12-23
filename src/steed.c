@@ -293,7 +293,7 @@ mount_steed(
                 an(pmname(mtmp->data, Mgender(mtmp))));
         instapetrify(kbuf);
     }
-    if (!mtmp->mtame || mtmp->isminion) {
+    if (!is_own_pet(mtmp) || mtmp->isminion) {
         pline("I think %s would mind.", mon_nam(mtmp));
         return (FALSE);
     }

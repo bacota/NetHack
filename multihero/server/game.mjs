@@ -640,8 +640,13 @@ export class Game {
             while (this.state === 'running')
                 await new Promise((resolve) => setTimeout(resolve, 10));
         }
-        for (const connection of this.#connections)
-            connection?.close('server stopped');
+        for (const connection of [...this.#connections])
+            if (connection) {
+                connection.close('server stopped');
+                // now, and not when it has closed: this may change the state,
+                // which is written for the last time below
+                this.disconnect({ connection });
+            }
         this.#screens.forEach((screen) => screen.close());
         this.#screens = [];
         await this.#storing;

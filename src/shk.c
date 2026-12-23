@@ -2326,7 +2326,9 @@ dopay(void)
         }
         return ECMD_TIME;
     }
-    if (shkp != resident) {
+    /* with several heroes, somebody can owe something to a shopkeeper who is
+       out after another one */
+    if (shkp != resident && gh.nheroes == 1) {
         impossible("dopay: not to shopkeeper?");
         if (resident)
             setpaid(resident);

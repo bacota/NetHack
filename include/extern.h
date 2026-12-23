@@ -3733,6 +3733,7 @@ extern FILE *hero_output(void);
 extern void hero_attacked(void);
 extern int hero_getch(void);
 extern boolean hero_is_auto(void);
+extern boolean is_hero_unattended(void);
 extern void herosrv_save_soon(void);
 extern void herosrv_saved(void);
 extern void herosrv_between_rounds(void);
