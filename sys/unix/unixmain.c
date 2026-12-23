@@ -803,7 +803,18 @@ sys_random_seed(void)
     boolean no_seed = TRUE;
 #ifdef DEV_RANDOM
     FILE *fptr;
+#endif
 
+#ifdef NH_TESTSEED
+    if (getenv("NH_TESTSEED")) {
+        static unsigned long reseeds = 0L;
+
+        has_strong_rngseed = TRUE; /* as with DEV_RANDOM */
+        return strtoul(getenv("NH_TESTSEED"), (char **) 0, 10) * 1000003UL
+               + reseeds++;
+    }
+#endif
+#ifdef DEV_RANDOM
     fptr = fopen(DEV_RANDOM, "r");
     if (fptr) {
         fread(&seed, sizeof (long), 1, fptr);

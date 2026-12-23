@@ -274,6 +274,9 @@ moveloop_core(void)
                 /* 'moves' is misnamed; it represents turns; hero_seq is
                    a value that is distinct every time the hero moves */
                 gh.hero_seq = svm.moves << 3;
+#ifdef NH_TESTSEED
+                testseed_turn();
+#endif
 
                 if (flags.time && !svc.context.run)
                     disp.time_botl = TRUE; /* 'moves' just changed */

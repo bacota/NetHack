@@ -11,6 +11,9 @@ staticfn int whichrng(int (*fn)(int));
 staticfn int RND(int);
 staticfn int rng_mod(uint64_t, int);
 staticfn void set_random(unsigned long, int (*)(int));
+#ifdef NH_TESTSEED
+staticfn void testseed_note(int, int);
+#endif
 
 #if 0
 static isaac64_ctx rng_state;
@@ -91,10 +94,66 @@ rng_mod(uint64_t v, int x)
     return (int) (v % x);
 }
 
+#ifdef NH_TESTSEED
+/* Repeatable games for the regression tests in multihero/test; never
+   defined in a normal build.  NH_TESTSEED (environment) is the seed and
+   NH_TESTTRACE a file that gets one line per turn; the game stops after
+   NH_TESTTURNS turns.  Two builds that play the same game write the
+   same trace. */
+static struct {
+    unsigned long calls;
+    uint64_t hash;
+} testrng[2];
+
+staticfn void
+testseed_note(int which, int result)
+{
+    testrng[which].calls++;
+    testrng[which].hash = (testrng[which].hash ^ (uint64_t) result)
+                          * 1099511628211ULL;
+}
+
+/* called once per turn, after svm.moves has been incremented */
+void
+testseed_turn(void)
+{
+    static FILE *trace = 0;
+    static long turns = 0L, maxturns = 0L;
+
+    if (!turns++) {
+        const char *fname = getenv("NH_TESTTRACE"),
+                   *limit = getenv("NH_TESTTURNS");
+
+        if (fname)
+            trace = fopen(fname, "w");
+        if (limit)
+            maxturns = atol(limit);
+    }
+    if (trace)
+        fprintf(trace, "%ld %lu %016llx %lu %016llx %d,%d %d:%d hp%d/%d\n",
+                svm.moves,
+                testrng[CORE].calls, (unsigned long long) testrng[CORE].hash,
+                testrng[DISP].calls, (unsigned long long) testrng[DISP].hash,
+                u.ux, u.uy, u.uz.dnum, u.uz.dlevel, u.uhp, u.uhpmax);
+    if (maxturns && turns >= maxturns) {
+        if (trace)
+            (void) fclose(trace);
+        exit_nhwindows((char *) 0);
+        exit(EXIT_SUCCESS);
+    }
+}
+#endif /* NH_TESTSEED */
+
 staticfn int
 RND(int x)
 {
+#ifdef NH_TESTSEED
+    x = rng_mod(isaac64_next_uint64(&rnglist[CORE].rng_state), x);
+    testseed_note(CORE, x);
+    return x;
+#else
     return rng_mod(isaac64_next_uint64(&rnglist[CORE].rng_state), x);
+#endif
 }
 
 /* 0 <= rn2(x) < x, but on a different sequence from the "main" rn2;
@@ -103,7 +162,13 @@ RND(int x)
 int
 rn2_on_display_rng(int x)
 {
+#ifdef NH_TESTSEED
+    x = rng_mod(isaac64_next_uint64(&rnglist[DISP].rng_state), x);
+    testseed_note(DISP, x);
+    return x;
+#else
     return rng_mod(isaac64_next_uint64(&rnglist[DISP].rng_state), x);
+#endif
 }
 
 #else   /* USE_ISAAC64 */

@@ -2819,6 +2819,9 @@ extern int rnz(int);
 extern void init_random(int(*fn)(int));
 extern void reseed_random(int(*fn)(int));
 extern void shuffle_int_array(int *, int) NONNULLARG1;
+#ifdef NH_TESTSEED
+extern void testseed_turn(void);
+#endif
 
 /* ### role.c ### */
 

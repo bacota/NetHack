@@ -33,6 +33,10 @@ getnow(void)
 {
     time_t datetime = 0;
 
+#ifdef NH_TESTSEED
+    if (getenv("NH_TESTSEED"))
+        return (time_t) 1700000000L; /* neither full nor new moon */
+#endif
     (void) time((TIME_type) &datetime);
     return datetime;
 }

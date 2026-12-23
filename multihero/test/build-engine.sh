@@ -1,0 +1,56 @@
+#!/bin/sh
+# Build a test engine in a directory of its own, leaving the source tree alone.
+#
+#   build-engine.sh [-r REV] [-s] [-p] OUT
+#
+#   -r REV  build a commit instead of the working tree
+#   -s      with the address and undefined behaviour sanitizers
+#   -p      a production engine, without -DNH_TESTSEED
+#
+# The engine and its data files end up in OUT/playground.
+set -eu
+
+# the crash reporter hashes the whole program at every start
+rev= sanitize= testflag="-DNH_TESTSEED -DNOCRASHREPORT"
+while getopts r:sp opt; do
+    case $opt in
+    r) rev=$OPTARG ;;
+    s) sanitize="USE_ASAN=1 USE_UBSAN=1" ;;
+    p) testflag=-DNOCRASHREPORT ;;
+    *) exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 1 ] || { echo "usage: $0 [-r REV] [-s] [-p] OUT" >&2; exit 2; }
+
+top=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+
+if [ -n "$rev" ]; then
+    git -C "$top" archive "$rev" | tar -x -C "$out"
+else
+    # tracked and new files; rsync keeps times, so that make rebuilds only
+    # what has changed
+    (cd "$top" && git ls-files -co --exclude-standard -- \
+        . ':!nhweb' ':!playground' ':!util/bonecheck-run' \
+        | while IFS= read -r f; do [ -e "$f" ] && printf '%s\n' "$f"; done) \
+        | rsync -a --files-from=- "$top/" "$out/"
+fi
+
+cd "$out"
+sed -i "s/^CCFLAGS = -g\$/CCFLAGS = -g -O2 -Wno-unused-result $testflag/" \
+    sys/unix/hints/include/compiler.501
+log=$out/build.log
+{
+    (cd sys/unix && sh setup.sh hints/linux.501)
+    # shellcheck disable=SC2086
+    make -j"$(nproc)" $sanitize MYCFLAGS='-Dluai_makeseed\(\)=1u' all
+    [ -f playground/perm ] || make $sanitize install
+    cp src/nethack dat/nhdat playground/
+} > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
+
+# a stack trace from gdb takes seconds and isn't needed in tests
+sed -i -e 's/^PANICTRACE_GDB=.*/PANICTRACE_GDB=0/' \
+    -e "s/^WIZARDS=.*/WIZARDS=*/" playground/sysconf
+grep -E 'warning:' "$log" || true
