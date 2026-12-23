@@ -10,16 +10,28 @@
 typedef boolean (*callback_proc)(genericptr_t, genericptr_t);
 
 /*
- * player_flags
+ * player_flags:  one bit for each hero who is inside, bit 0 for the first
+ * hero and bits 2 and up for the others; bit 1 if no hero has caused the
+ * region, otherwise bits 24 and up are the number of the hero who did.  In
+ * a game with one hero only bits 0 and 1 are ever set.
  */
-#define REG_HERO_INSIDE 0x01
-#define REG_NOT_HEROS 0x02
-#define hero_inside(r) ((r)->player_flags & REG_HERO_INSIDE)
+#define REG_HERO_INSIDE \
+    (gh.active_hero ? (0x02U << gh.active_hero) : 0x01U)
+#define REG_NOT_HEROS 0x02U
+#define REG_CULPRIT_SHIFT 24
+#define REG_CULPRIT (0xffU << REG_CULPRIT_SHIFT)
+#define hero_inside(r) (((r)->player_flags & REG_HERO_INSIDE) != 0U)
 #define heros_fault(r) (!((r)->player_flags & REG_NOT_HEROS))
+#define region_culprit(r) ((int) ((r)->player_flags >> REG_CULPRIT_SHIFT))
 #define set_hero_inside(r) ((r)->player_flags |= REG_HERO_INSIDE)
 #define clear_hero_inside(r) ((r)->player_flags &= ~REG_HERO_INSIDE)
-#define set_heros_fault(r) ((r)->player_flags &= ~REG_NOT_HEROS)
-#define clear_heros_fault(r) ((r)->player_flags |= REG_NOT_HEROS)
+#define set_heros_fault(r) \
+    ((r)->player_flags = ((r)->player_flags & ~(REG_NOT_HEROS | REG_CULPRIT)) \
+                         | ((unsigned) gh.active_hero << REG_CULPRIT_SHIFT))
+#define clear_heros_fault(r) \
+    ((r)->player_flags = ((r)->player_flags & ~REG_CULPRIT) | REG_NOT_HEROS)
+/* no hero is inside, or has caused it */
+#define clear_region_heroes(r) ((r)->player_flags = REG_NOT_HEROS)
 
 /*
  * Note: if you change the size/type of any of the fields below,

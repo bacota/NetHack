@@ -117,8 +117,7 @@ create_region(NhRect *rects, int nrect)
     reg->leave_f = NO_CALLBACK;
     reg->can_leave_f = NO_CALLBACK;
     reg->inside_f = NO_CALLBACK;
-    clear_hero_inside(reg);
-    clear_heros_fault(reg);
+    clear_region_heroes(reg);
     reg->n_monst = 0;
     reg->max_monst = 0;
     reg->monsters = (unsigned *) 0;
@@ -862,8 +861,7 @@ rest_regions(NHFILE *nhfp)
         Sfi_short(nhfp, &r->inside_f, "region-inside_f");
         Sfi_unsigned(nhfp, &r->player_flags, "region-player_flags");
         if (ghostly) { /* settings pertained to old player */
-            clear_hero_inside(r);
-            clear_heros_fault(r);
+            clear_region_heroes(r);
         }
         Sfi_short(nhfp, &r->n_monst, "region-monster_count");
         if (r->n_monst > 0)

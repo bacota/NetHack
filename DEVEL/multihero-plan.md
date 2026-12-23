@@ -923,9 +923,11 @@ checked-out branch. Leave `nhweb/` (build output left from the `bruce` branch), 
 `util/bonecheck-run` out of all commits.
 
 1. **Test harness** (13.1), with reference traces from the starting commit.
-2. **Hero state**: `hero.c`, `hero.h`, `hero_switch()`, a glyph map per hero, the classification
-   table, swap test.
-3. **Turn loop** split and restructured (section 6), still one hero.
+2. **Hero state**: `hero.c`, `hero.h`, `hero_switch()`, the classification table, swap test. The
+   glyph map is reached through a pointer; the other heroes get their own in stage 5, when they are
+   created.
+3. **Turn loop** split (6.1), still one hero, with the flags of regions per hero. The loop over
+   several heroes (6.2) comes with them in stage 5, and 6.3 and 6.4 in stage 7.
 4. **Server and client, one hero**: `struct hero_ui`, `hero_wait()`, per-hero terminals in `win/tty`,
    `herosrv.c`, host, client, `--dumproles`, and creating a game (8.4) with one place. One person
    plays in the browser and can reconnect. This tests the client-server part without the

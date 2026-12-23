@@ -430,7 +430,8 @@ hero_count_helpless(void)
 
 /* once per turn: both heroes and monsters are out of steam.  The order of
    these steps decides the order of random numbers, so it mustn't change.
-   Steps for heroes are done for every hero on the level. */
+   The hero_xxx() steps are about the active hero, the others about the level
+   in memory or the game. */
 staticfn void
 new_turn(void)
 {
@@ -452,6 +453,8 @@ new_turn(void)
     l_nhcore_call(NHCORE_MOVELOOP_TURN);
 
     hero_timeouts();
+    if (gh.nheroes > 1)
+        run_timers(); /* with one hero, nh_timeout() does this */
     run_regions();
     hero_new_turn();
     dosounds();

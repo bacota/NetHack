@@ -942,7 +942,10 @@ nh_timeout(void)
             }
         }
 
-    run_timers();
+    /* timers belong to the game, not to a hero; with several heroes
+       new_turn() runs them, so that they don't wait for one who prays */
+    if (gh.nheroes == 1)
+        run_timers();
 }
 
 void
