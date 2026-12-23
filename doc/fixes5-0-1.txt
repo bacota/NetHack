@@ -398,6 +398,11 @@ idlecheckpoint config file option to update checkpoint files whenever an
 	seconds; helps ensure that a recover operation, if it turns out
 	to be needed, is much more current than the last level change;
 	support added for Windows console, Qt, and curses
+several heroes, up to MAXHEROES (6), in one dungeon, each with a player of
+	their own; they can be on different levels, fight each other, die one
+	at a time, and be saved and restored together; there is a quest for
+	every role in the game, and an account for each hero in every shop;
+	games with one hero are played as before
 
 
 Platform- and/or Interface-Specific New Features
@@ -406,6 +411,9 @@ Nintendo 3DS: new window port (sys/3ds, libctru/citro2d based) that runs
 	on real hardware and in emulators; cross-compiled with CROSS_TO_3DS
 	using the devkitARM toolchain, with a 3dspkg target for .3dsx/.cia
 	packaging and a CI cross-compile job (pr #1755 by JorisGoosen)
+unix: 'nethack --server=FILE' plays a game without a terminal of its own, for
+	a host program that connects the players; multihero/ has one written
+	for Node.js, with a client for web browsers
 
 
 NetHack Community Patches (or Variation) Included
