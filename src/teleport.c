@@ -1662,6 +1662,8 @@ rloc_to_core(
     boolean domsg = !gi.in_mklev && (vanishmsg || appearmsg) && !preventmsg;
     boolean telemsg = FALSE;
 
+    if (is_hero_spared(mtmp))
+        return;
     if (x == mtmp->mx && y == mtmp->my && m_at(x, y) == mtmp)
         return; /* that was easy */
 
@@ -1812,6 +1814,8 @@ rloc(
     coordxy x, y;
     int trycount, i, j, candycount;
 
+    if (is_hero_spared(mtmp))
+        return FALSE;
     if (mtmp == u.usteed) {
         tele();
         return TRUE;

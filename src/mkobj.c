@@ -3108,7 +3108,7 @@ objlist_sanity(struct obj *objlist, int wheretype, const char *mesg)
             FALLTHROUGH;
             /*FALLTHRU*/
             default:
-                if ((obj != uchain && obj != uball) || !bc_ok) {
+                if (!is_heros_ball_or_chain(obj) || !bc_ok) {
                     /* discovered an object not in inventory which
                        erroneously has worn mask set */
                     Sprintf(maskbuf, "worn mask 0x%08lx", obj->owornmask);
@@ -3596,11 +3596,11 @@ sanity_check_worn(struct obj *obj)
             break;
         /* case W_SADDLE: */
         case W_BALL:
-            if (obj != uball)
+            if (!is_heros_ball_or_chain(obj))
                 what = "ball";
             break;
         case W_CHAIN:
-            if (obj != uchain)
+            if (!is_heros_ball_or_chain(obj))
                 what = "chain";
             break;
         default:

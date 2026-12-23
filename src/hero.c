@@ -182,7 +182,11 @@ struct hero {
     struct type_knowledge *types; /* [NUM_OBJECTS] */
     xint16 dunlev_ureached[MAXDUNGEON];
     struct level_memory *memory;
+    struct monst proxy;     /* stands on the map while the hero is parked */
+    boolean is_proxy_placed;
 };
+
+typedef gbuf_entry (*gbuf_row_ptr)[COLNO]; /* the type of gg.gbuf */
 
 /* the game's part of variables that hero_switch() exchanges */
 struct game_part {
@@ -193,15 +197,19 @@ struct game_part {
 
 staticfn void core_hero_state(hero_state_fn);
 staticfn void all_hero_state(hero_state_fn);
-staticfn void state_add_size(genericptr_t, size_t);
+staticfn void state_count(genericptr_t, size_t);
 staticfn void state_copy_out(genericptr_t, size_t);
 staticfn void state_copy_in(genericptr_t, size_t);
-staticfn void state_find(genericptr_t, size_t);
+staticfn void state_note(genericptr_t, size_t);
+staticfn int QSORTCALLBACK state_var_cmp(const genericptr,
+                                         const genericptr);
 staticfn void game_part_save(struct game_part *);
 staticfn void game_part_restore(const struct game_part *);
 staticfn struct level_memory *find_level_memory(struct hero *, int, boolean);
 staticfn void hero_park(struct hero *);
 staticfn void hero_unpark(struct hero *);
+staticfn void proxy_place(struct hero *);
+staticfn void proxy_remove(struct hero *);
 #ifdef NH_TESTSEED
 staticfn void state_spoil(genericptr_t, size_t);
 #endif
@@ -216,7 +224,13 @@ static struct hero heroes[MAXHEROES];
 /* for the functions that are passed to all_hero_state() */
 static size_t state_size;      /* of all variables together */
 static char *state_pos;        /* next one in a parked copy */
-static genericptr_t state_wanted; /* for state_find() */
+
+/* the variables in the order of their addresses, for hero_state_ptr() */
+static struct state_var {
+    char *start;
+    size_t size, offset;    /* offset: in a parked copy */
+} *state_vars;
+static int num_state_vars;
 
 /* the hero's variables in decl.c and those without a file of their own */
 staticfn void
@@ -440,9 +454,9 @@ all_hero_state(hero_state_fn fn)
 }
 
 staticfn void
-state_add_size(genericptr_t var UNUSED, size_t size)
+state_count(genericptr_t var UNUSED, size_t size UNUSED)
 {
-    state_size += state_space(size);
+    ++num_state_vars;
 }
 
 staticfn void
@@ -459,20 +473,25 @@ state_copy_in(genericptr_t var, size_t size)
     state_pos += state_space(size);
 }
 
-/* move state_pos to the copy of the variable that contains state_wanted */
+/* remember where a variable is, and where its parked copies are */
 staticfn void
-state_find(genericptr_t var, size_t size)
+state_note(genericptr_t var, size_t size)
 {
-    char *start = (char *) var, *wanted = (char *) state_wanted;
+    struct state_var *entry = &state_vars[num_state_vars++];
 
-    if (!wanted)
-        return; /* already found */
-    if (wanted >= start && wanted < start + size) {
-        state_pos += wanted - start;
-        state_wanted = (genericptr_t) 0;
-    } else {
-        state_pos += state_space(size);
-    }
+    entry->start = (char *) var;
+    entry->size = size;
+    entry->offset = state_size;
+    state_size += state_space(size);
+}
+
+staticfn int QSORTCALLBACK
+state_var_cmp(const genericptr vptr1, const genericptr vptr2)
+{
+    const struct state_var *v1 = (const struct state_var *) vptr1,
+                           *v2 = (const struct state_var *) vptr2;
+
+    return (v1->start < v2->start) ? -1 : (v1->start > v2->start);
 }
 
 /* where hero i's value of a variable is; 'var' is the address of the
@@ -480,16 +499,25 @@ state_find(genericptr_t var, size_t size)
 genericptr_t
 hero_state_ptr(int i, genericptr_t var)
 {
+    char *wanted = (char *) var;
+    int low = 0, high = num_state_vars - 1, mid;
+
     if (i < 0 || i >= gh.nheroes)
         panic("hero_state_ptr: no hero %d", i);
     if (i == gh.active_hero)
         return var;
-    state_pos = heroes[i].state;
-    state_wanted = var;
-    all_hero_state(state_find);
-    if (state_wanted)
+    while (low < high) { /* the last variable that starts at or before it */
+        mid = (low + high + 1) / 2;
+        if (state_vars[mid].start <= wanted)
+            low = mid;
+        else
+            high = mid - 1;
+    }
+    if (wanted < state_vars[low].start
+        || wanted >= state_vars[low].start + state_vars[low].size)
         panic("hero_state_ptr: variable doesn't belong to a hero");
-    return (genericptr_t) state_pos;
+    return (genericptr_t) (heroes[i].state + state_vars[low].offset
+                           + (wanted - state_vars[low].start));
 }
 
 /* remember the fields that all heroes share */
@@ -665,10 +693,397 @@ hero_unpark(struct hero *hero)
 void
 hero_state_init(void)
 {
+    num_state_vars = 0;
+    all_hero_state(state_count);
+    state_vars = (struct state_var *) alloc(
+        (unsigned) (num_state_vars * sizeof (struct state_var)));
+    num_state_vars = 0;
     state_size = 0;
-    all_hero_state(state_add_size);
+    all_hero_state(state_note);
+    qsort((genericptr_t) state_vars, num_state_vars, sizeof *state_vars,
+          state_var_cmp);
     gh.nheroes = 1;
     gh.active_hero = 0;
+}
+
+/* put a monster that stands for the active hero on the map, so that others
+   find somebody there.  It isn't on the fmon list, so it is never moved or
+   saved like a monster. */
+staticfn void
+proxy_place(struct hero *hero)
+{
+    struct monst *mon = &hero->proxy;
+
+    (void) memset((genericptr_t) mon, 0, sizeof *mon);
+    mon->data = gy.youmonst.data;
+    mon->mnum = u.umonnum;
+    mon->cham = NON_PM;
+    mon->m_id = gy.youmonst.m_id;
+    mon->m_lev = (uchar) (Upolyd ? mons[u.umonnum].mlevel : u.ulevel);
+    mon->mhp = Upolyd ? u.mh : u.uhp;
+    mon->mhpmax = Upolyd ? u.mhmax : u.uhpmax;
+    mon->female = Upolyd ? u.mfemale : flags.female;
+    mon->malign = 0;
+    mon->minvis = mon->perminvis = (Invis != 0);
+    mon->mundetected = u.uundetected;
+    mon->mcansee = !Blind;
+    mon->mcanmove = (gm.multi >= 0);
+    mon->mconf = (Confusion != 0);
+    mon->mstun = (Stunned != 0);
+    mon->mtrapped = (u.utrap != 0);
+    mon->mpeaceful = 1;
+    mon->mspeed = Very_fast ? MFAST : 0;
+    mon->mx = u.ux, mon->my = u.uy;
+    light_change_monst(&gy.youmonst, mon);
+    /* a swallowed hero is where the engulfer is, which is on the map */
+    if (!u.ux || u.uswallow || svl.level.monsters[u.ux][u.uy])
+        return;
+    svl.level.monsters[u.ux][u.uy] = mon;
+    hero->is_proxy_placed = TRUE;
+}
+
+staticfn void
+proxy_remove(struct hero *hero)
+{
+    struct monst *mon = &hero->proxy;
+
+    if (hero->is_proxy_placed && svl.level.monsters[mon->mx][mon->my] == mon)
+        svl.level.monsters[mon->mx][mon->my] = (struct monst *) 0;
+    hero->is_proxy_placed = FALSE;
+    light_change_monst(mon, &gy.youmonst);
+}
+
+/* which hero a monster on the map stands for; -1: it's a real monster */
+int
+hero_of_proxy(const struct monst *mon)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (mon == &heroes[i].proxy)
+            return i;
+    return -1;
+}
+
+/* which hero rides a monster; -1: none */
+int
+hero_riding(const struct monst *mon)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (HERO(i, struct you, u).usteed == mon)
+            return i;
+    return -1;
+}
+
+/* the hero whose ball or chain an object is; -1: nobody's */
+int
+hero_chained_to(const struct obj *obj)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (HERO(i, struct obj *, uball) == obj
+            || HERO(i, struct obj *, uchain) == obj)
+            return i;
+    return -1;
+}
+
+boolean
+is_heros_ball_or_chain(const struct obj *obj)
+{
+    return (hero_chained_to(obj) >= 0);
+}
+
+/* another hero's, which the active one can't do much with */
+boolean
+is_others_ball_or_chain(const struct obj *obj)
+{
+    int i = hero_chained_to(obj);
+
+    return (i >= 0 && i != gh.active_hero);
+}
+
+/* a monster has become a different struct; see replmon() */
+void
+heroes_replace_monst(struct monst *from, struct monst *to)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        struct you *you = &HERO(i, struct you, u);
+
+        if (i == gh.active_hero)
+            continue; /* replmon() has done it */
+        if (you->ustuck == from)
+            you->ustuck = to;
+        if (you->usteed == from)
+            you->usteed = to;
+    }
+}
+
+/* a monster is about to go away; parked heroes mustn't point to it (the
+   active one is dealt with by the caller) */
+void
+heroes_forget_monst(const struct monst *mon)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (i != gh.active_hero) {
+            struct context_info *context = &HERO(i, struct context_info,
+                                                 svc.context);
+
+            if (context->polearm.hitmon == mon)
+                context->polearm.hitmon = (struct monst *) 0;
+        }
+}
+
+/* the active hero appears where somebody else may be already, and then goes
+   to the nearest free place instead */
+void
+hero_make_room(void)
+{
+    coord cc;
+
+    if (gh.nheroes > 1 && svl.level.monsters[u.ux][u.uy]
+        && enexto(&cc, u.ux, u.uy, gy.youmonst.data))
+        u.ux = cc.x, u.uy = cc.y;
+}
+
+/* Something is about to be done to a monster.  If it stands for a parked
+   hero, it mustn't be; what happens to the proxy is forgotten when the hero
+   becomes active. */
+boolean
+is_hero_spared(struct monst *mon)
+{
+    if (gh.nheroes == 1 || hero_of_proxy(mon) < 0)
+        return FALSE;
+    if (DEADMONSTER(mon))
+        mon->mhp = 1;
+    return TRUE;
+}
+
+/* which hero has an object in their pack, perhaps inside of something else;
+   -1: none */
+int
+hero_carrying(const struct obj *obj)
+{
+    const struct obj *otmp;
+    int i;
+
+    while (obj->where == OBJ_CONTAINED)
+        obj = obj->ocontainer;
+    if (obj->where != OBJ_INVENT)
+        return -1;
+    for (i = 0; i < gh.nheroes; ++i)
+        for (otmp = HERO(i, struct obj *, gi.invent); otmp; otmp = otmp->nobj)
+            if (otmp == obj)
+                return i;
+    return gh.active_hero; /* just being added or removed */
+}
+
+/* part of sanity_check() */
+void
+heroes_sanity_check(void)
+{
+    const struct obj *otmp;
+    int i;
+
+    if (gh.nheroes == 1)
+        return;
+    for (i = 0; i < gh.nheroes; ++i) {
+        struct you *you = &HERO(i, struct you, u);
+        const struct monst *mon = &heroes[i].proxy;
+
+        if (i == gh.active_hero) {
+            if (heroes[i].is_proxy_placed)
+                impossible("active hero %d has a proxy", i);
+        } else if (!you->uswallow && !heroes[i].is_proxy_placed) {
+            impossible("hero %d at <%d,%d> has no proxy", i, you->ux, you->uy);
+        } else if (heroes[i].is_proxy_placed
+                   && (mon->mx != you->ux || mon->my != you->uy
+                       || svl.level.monsters[you->ux][you->uy] != mon)) {
+            impossible("hero %d at <%d,%d> has a proxy at <%d,%d>", i,
+                       you->ux, you->uy, mon->mx, mon->my);
+        }
+        for (otmp = HERO(i, struct obj *, gi.invent); otmp; otmp = otmp->nobj)
+            if (otmp->where != OBJ_INVENT)
+                impossible("hero %d carries an object with where=%d", i,
+                           otmp->where);
+    }
+}
+
+/* the hero with an id, as a monster; Null if there is none */
+struct monst *
+hero_monst(unsigned nid)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (i == gh.active_hero) {
+            if (gy.youmonst.m_id == nid || (!i && nid == 1))
+                return &gy.youmonst;
+        } else if (heroes[i].proxy.m_id == nid) {
+            return &heroes[i].proxy;
+        }
+    return (struct monst *) 0;
+}
+
+/* There will be n heroes.  The others get a copy of the first one's state,
+   which has to be blank still: this comes before options are read. */
+void
+heroes_create(int n)
+{
+    int i;
+
+    for (i = 1; i < n; ++i)
+        hero_park(&heroes[i]);
+    gh.nheroes = n;
+    for (i = 1; i < n; ++i) {
+        glyph_map *map = (glyph_map *) alloc(
+            (unsigned) (MAX_GLYPH * sizeof (glyph_map)));
+
+        (void) memcpy((genericptr_t) map, (genericptr_t) hero_glyphmap,
+                      MAX_GLYPH * sizeof (glyph_map));
+        HERO(i, glyph_map *, hero_glyphmap) = map;
+        /* these two are the only pointers in the blank state that lead to
+           something that changes */
+        HERO(i, gbuf_row_ptr, gg.gbuf) = (gbuf_row_ptr) alloc(
+            (unsigned) (ROWNO * sizeof *gg.gbuf));
+        (void) memcpy((genericptr_t) HERO(i, gbuf_row_ptr, gg.gbuf),
+                      (genericptr_t) gg.gbuf, ROWNO * sizeof *gg.gbuf);
+    }
+}
+
+/* the game has just set up objects[] or dungeons[] with the first hero
+   active; the others know as much about them */
+void
+heroes_share_knowledge(void)
+{
+    int h, i;
+
+    for (h = 0; h < gh.nheroes; ++h) {
+        struct hero *hero = &heroes[h];
+        glyph_map *map;
+
+        if (h == gh.active_hero)
+            continue;
+        for (i = 0; i < NUM_OBJECTS; ++i) {
+            hero->types[i].oc_name_known = objects[i].oc_name_known;
+            hero->types[i].oc_encountered = objects[i].oc_encountered;
+        }
+        for (i = 0; i < MAXDUNGEON; ++i)
+            hero->dunlev_ureached[i] = svd.dungeons[i].dunlev_ureached;
+        map = HERO(h, glyph_map *, hero_glyphmap);
+        for (i = 0; i < MAX_GLYPH; ++i)
+            map[i].tileidx = hero_glyphmap[i].tileidx;
+    }
+}
+
+/* the level has just been made; whatever parked heroes remember of it is
+   about something else */
+void
+heroes_forget_level(void)
+{
+    struct level_memory *mem, **prev;
+    int h, ledger = ledger_no(&u.uz);
+
+    for (h = 0; h < gh.nheroes; ++h) {
+        if (h == gh.active_hero)
+            continue;
+        for (prev = &heroes[h].memory; (mem = *prev) != 0; )
+            if (mem->ledger == ledger) {
+                *prev = mem->next;
+                free((genericptr_t) mem);
+            } else {
+                prev = &mem->next;
+            }
+    }
+}
+
+/* the hero a monster is concerned with when it moves */
+int
+choose_hero(struct monst *mtmp)
+{
+    int i, dist, best = -1, best_dist = 0;
+    boolean sees, best_sees = FALSE;
+
+    if (gh.nheroes == 1)
+        return gh.active_hero;
+    for (i = 0; i < gh.nheroes; ++i) {
+        struct you *you = &HERO(i, struct you, u);
+
+        if (you->ustuck == mtmp || you->usteed == mtmp)
+            return i;
+    }
+    if (mtmp->mtame && has_edog(mtmp) && EDOG(mtmp)->owner < gh.nheroes)
+        return EDOG(mtmp)->owner;
+    /* the nearest one it can see, otherwise the nearest */
+    for (i = 0; i < gh.nheroes; ++i) {
+        struct you *you = &HERO(i, struct you, u);
+
+        dist = dist2(mtmp->mx, mtmp->my, you->ux, you->uy);
+        sees = m_cansee(mtmp, you->ux, you->uy);
+        if (best < 0 || (sees && !best_sees)
+            || (sees == best_sees && dist < best_dist))
+            best = i, best_dist = dist, best_sees = sees;
+    }
+    return best;
+}
+
+/* draw the other heroes, if the active one sees or senses them */
+void
+heroes_newsym(void)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (heroes[i].is_proxy_placed)
+            newsym(heroes[i].proxy.mx, heroes[i].proxy.my);
+}
+
+/* Show every other hero what has happened: newsym() and its callers draw
+   only for the active one.  Only what has changed is sent, because
+   show_glyph() compares with the hero's own buffer. */
+void
+heroes_refresh(void)
+{
+    int h, was_active = gh.active_hero;
+    coordxy x, y;
+
+    if (gh.nheroes == 1)
+        return;
+    for_each_hero(h) {
+        gv.vision_full_recalc = 1; /* walls and doors may have changed */
+        vision_recalc(0);
+        for (x = 1; x < COLNO; ++x)
+            for (y = 0; y < ROWNO; ++y)
+                /* a monster that was only sensed may have moved on */
+                if (cansee(x, y) || glyph_is_monster(glyph_at(x, y))
+                    || glyph_is_warning(glyph_at(x, y)))
+                    newsym(x, y);
+        see_monsters();
+        if (disp.botl || disp.botlx)
+            bot();
+        else if (disp.time_botl)
+            timebot();
+        flush_screen(1);
+    }
+    hero_switch(was_active);
+}
+
+/* is the active hero the first one in the game with their role? */
+boolean
+hero_has_new_role(void)
+{
+    int i;
+
+    for (i = 0; i < gh.active_hero; ++i)
+        if (HERO(i, struct Role, gu.urole).mnum == gu.urole.mnum)
+            return FALSE;
+    return TRUE;
 }
 
 /* make hero i the active one; prints nothing and uses no random numbers */
@@ -681,7 +1096,9 @@ hero_switch(int i)
         panic("hero_switch: no hero %d", i);
 
     hero_park(&heroes[gh.active_hero]);
+    proxy_place(&heroes[gh.active_hero]);
     gh.active_hero = i;
+    proxy_remove(&heroes[i]);
     hero_unpark(&heroes[i]);
 }
 

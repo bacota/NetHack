@@ -40,8 +40,6 @@ const HEADERS = {
     'cache-control': 'no-cache',
 };
 
-// several heroes in one game come with stage 5 of DEVEL/multihero-plan.md
-const MAX_PLACES_SO_FAR = 1;
 const MAX_MESSAGE_BYTES = 16 * 1024;
 const MESSAGES_PER_SECOND = 100;
 const WRONG_PASSWORD_MS = 1000;
@@ -78,11 +76,12 @@ export async function startServer({
     graceMs = 120_000, canDebug = false, engineEnv = {}, log = console.error,
 }) {
     const context = { rules: await loadRoles(engineDir), engineDir, engineEnv, graceMs, log };
-    const players = new Map();      // player id -> { game, place }
+    const players = new Map();      // player id -> game
     const games = new Set();
     const add = (game) => {
         games.add(game);
-        game.playerIds.forEach((id, place) => players.set(id, { game, place }));
+        for (const id of game.playerIds)
+            players.set(id, game);
     };
 
     await fs.mkdir(gamesDir, { recursive: true });
@@ -127,7 +126,7 @@ export async function startServer({
             throw new PlayerError(password ? 'That password is wrong.'
                 : 'Nobody can create games here: the server has no password for it.');
         }
-        const most = Math.min(context.rules.maxHeroes, MAX_PLACES_SO_FAR);
+        const most = context.rules.maxHeroes;
         const { places = 1, isDebug = false } = message;
         if (!Number.isInteger(places) || places < 1 || places > most)
             throw new PlayerError(`A game has 1 to ${most} places.`);
@@ -141,7 +140,8 @@ export async function startServer({
     }
 
     function serve(ws) {
-        let player = null;          // { game, place } after 'join'
+        let game = null;            // after 'join'
+        let playerId = null;
         let budget = MESSAGES_PER_SECOND;
         let work = Promise.resolve();
         const connection = {
@@ -150,23 +150,30 @@ export async function startServer({
             close: (reason) => ws.close(1000, reason),
         };
         const refill = setInterval(() => { budget = MESSAGES_PER_SECOND; }, 1000);
-        const joinTimer = setTimeout(() => { if (!player) ws.close(1008, 'too slow'); }, JOIN_MS);
+        const joinTimer = setTimeout(() => { if (!game) ws.close(1008, 'too slow'); }, JOIN_MS);
 
         async function text(message) {
-            const { game, place } = player ?? {};
-            if (message.type === 'create' && !player) {
+            // places are numbered again when empty ones are dropped
+            const place = game?.placeOf(playerId);
+            if (message.type === 'create' && !game) {
                 await create({ message, connection });
-            } else if (message.type === 'join' && !player) {
-                const found = players.get(identify(message));
-                if (!found)
+            } else if (message.type === 'join' && !game) {
+                const id = identify(message);
+                const found = players.get(id);
+                if (!found || found.placeOf(id) < 0)
                     throw new PlayerError('That link belongs to no game on this server.');
                 if (ws.readyState !== ws.OPEN)
                     return;
-                player = found;
-                await found.game.connect({ place: found.place, kind: message.client, connection });
-            } else if (message.type === 'hero' && player) {
+                game = found;
+                playerId = id;
+                await game.connect({
+                    place: game.placeOf(id), kind: message.client, connection,
+                });
+            } else if (message.type === 'hero' && game) {
                 await game.chooseHero({ place, choice: message });
-            } else if (message.type === 'chat' && player) {
+            } else if (message.type === 'start' && game) {
+                await game.startEarly({ place });
+            } else if (message.type === 'chat' && game) {
                 game.chat({ place, text: message.text });
             } else {
                 throw new PlayerError('The server doesn\'t understand that message.');
@@ -176,7 +183,7 @@ export async function startServer({
         async function handle(data, isBinary) {
             try {
                 if (isBinary) {
-                    player?.game.binary({ place: player.place, data });
+                    game?.binary({ place: game.placeOf(playerId), data });
                     return;
                 }
                 let message;
@@ -206,7 +213,7 @@ export async function startServer({
         ws.on('close', () => {
             clearInterval(refill);
             clearTimeout(joinTimer);
-            work = work.then(() => player?.game.disconnect({ place: player.place, connection }));
+            work = work.then(() => game?.disconnect({ connection }));
         });
     }
 

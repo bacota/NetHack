@@ -16,6 +16,8 @@ let terminal = null;
 let ownPlace = null;
 let rules = null;
 let places = [];
+// the links for the other players, which only the creator's browser knows
+const LINKS_KEY = `links ${token}`;
 let isOver = false;
 
 function show(id) {
@@ -59,6 +61,21 @@ function fillChoices() {
     updateChoices();
 }
 
+function showLinks() {
+    const tokens = JSON.parse(localStorage.getItem(LINKS_KEY) ?? '[]');
+    $('invite').hidden = !tokens.length;
+    $('links').replaceChildren(...tokens.map((other, i) => {
+        const item = document.createElement('li');
+        const link = document.createElement('input');
+        link.readOnly = true;
+        link.value = new URL(`#${other}`, location.href).href;
+        link.setAttribute('aria-label', `Link for player ${i + 2}`);
+        link.addEventListener('focus', () => link.select());
+        item.append(link);
+        return item;
+    }));
+}
+
 function showPlaces() {
     $('places').replaceChildren(...places.map(({ hero, isConnected }, i) => {
         const item = document.createElement('li');
@@ -73,16 +90,28 @@ function showPlaces() {
 
 const onMessage = {
     created({ tokens }) {
-        location.hash = tokens[0];      // which reloads the page
+        const [own, ...others] = tokens;
+        if (others.length)
+            localStorage.setItem(`links ${own}`, JSON.stringify(others));
+        location.hash = own;            // which reloads the page
     },
     hello(message) {
         ownPlace = message.place;
         rules = message.rules;
         isOver = false;
-        fillChoices();
+        // a new connection to the same game keeps what has been chosen
+        if (!$('role').options.length)
+            fillChoices();
+    },
+    place(message) {
+        ownPlace = message.place;
     },
     lobby(message) {
         places = message.places;
+        showLinks();
+        const isChosen = Boolean(places[ownPlace]?.hero);
+        $('start').hidden = ownPlace !== 0 || !isChosen || places.length === 1;
+        $('hero-waiting').hidden = !isChosen;
         showPlaces();
         if (message.state === 'gathering') {
             show('lobby');
@@ -137,6 +166,8 @@ function connect() {
     socket.addEventListener('close', ({ reason }) => {
         if (reason === 'replaced') {
             showProblem('This game is open in another window. Reload the page to play here.');
+        } else if (reason === 'started without you') {
+            showProblem('The game has started without you.');
         } else if (!isOver) {
             showProblem('The connection to the server is lost; trying again.');
             setTimeout(connect, RETRY_MS);
@@ -148,7 +179,8 @@ $('create-form').addEventListener('submit', (event) => {
     event.preventDefault();
     showProblem('');
     event.submitter.disabled = true;
-    send({ type: 'create', password: $('password').value, places: 1 });
+    send({ type: 'create', password: $('password').value,
+        places: Number($('places-wanted').value) });
 });
 $('hero-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -157,6 +189,10 @@ $('hero-form').addEventListener('submit', (event) => {
         type: 'hero', name: $('name').value, options: $('options').value,
         ...Object.fromEntries(ASPECTS.map(([key]) => [key, $(key).value])),
     });
+});
+$('start').addEventListener('click', () => {
+    showProblem('');
+    send({ type: 'start' });
 });
 for (const [key] of ASPECTS)
     $(key).addEventListener('change', updateChoices);

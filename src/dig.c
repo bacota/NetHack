@@ -2005,7 +2005,8 @@ bury_an_obj(struct obj *otmp, boolean *dealloced)
      * the real reason there (direct accessibility when carried) is
      * completely different.
      */
-    if (otmp == uchain || obj_resists(otmp, 0, 0))
+    if (otmp == uchain || is_others_ball_or_chain(otmp)
+        || obj_resists(otmp, 0, 0))
         return otmp2;
 
     if (otmp->otyp == LEASH && otmp->leashmon != 0)

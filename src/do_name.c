@@ -892,6 +892,9 @@ x_monnam(
         return buf;
     }
 
+    if (hero_of_proxy(mtmp) >= 0)
+        return strcpy(buf, &HERO(hero_of_proxy(mtmp), char, svp.plname[0]));
+
     /* priests and minions: don't even use this function */
     if ((mtmp->ispriest || mtmp->isminion) && !do_mappear) {
         char *name;

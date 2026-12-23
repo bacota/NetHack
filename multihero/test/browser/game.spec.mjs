@@ -98,3 +98,51 @@ test('create a game, play it, and come back', async ({ page }) => {
     await page.screenshot({ path: test.info().outputPath('game.png') });
     expect(problems).toEqual([]);
 });
+
+test('two players in one game', async ({ browser }) => {
+    const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
+    // contexts share nothing, like the browsers of two people
+    const pages = await Promise.all([1, 2].map(async () =>
+        (await browser.newContext()).newPage()));
+    const [alice, bob] = pages;
+    const problems = pages.map(watch);
+    await alice.goto(server.url);
+    await alice.getByLabel('Password').fill('xyzzy');
+    await alice.getByLabel('Players').fill('2');
+    await alice.getByRole('button', { name: 'Create' }).click();
+    const link = await alice.getByLabel('Link for player 2').inputValue();
+    await alice.getByLabel('Name', { exact: true }).fill('Alice');
+    await alice.getByLabel('Role').selectOption('Valkyrie');
+    await alice.getByLabel('NetHack options').fill(OPTIONS);
+    await alice.getByRole('button', { name: 'Play' }).click();
+    await expect(alice.getByText('The game starts when every player')).toBeVisible();
+
+    await bob.goto(link);
+    await expect(bob.getByText('Player 1: Alice Valkyrie')).toBeVisible();
+    await expect(bob.getByRole('button', { name: 'Start without' })).toBeHidden();
+    await bob.getByLabel('Name', { exact: true }).fill('Bob');
+    await bob.getByLabel('Role').selectOption('Wizard');
+    await bob.getByLabel('NetHack options').fill(OPTIONS);
+    await bob.getByRole('button', { name: 'Play' }).click();
+
+    // the prompts come in the order of the turns
+    await expect.poll(async () => {
+        const texts = await Promise.all(pages.map(screen));
+        for (const [i, text] of texts.entries())
+            if (/--More/.test(text))
+                await pages[i].keyboard.press('Enter');
+        return texts.every((text) => /T:\d/.test(text) && !/--More/.test(text));
+    }, { intervals: [200], timeout: 15_000 }).toBe(true);
+    await shows(alice, /Alice the Stripling/);
+    await shows(bob, /Bob the Evoker/);
+    for (const page of pages)
+        expect((await screen(page)).split('@').length - 1).toBe(2);
+
+    await expect(alice.getByRole('status')).toHaveText('Your turn');
+    await expect(bob.getByRole('status')).toHaveText('Waiting for Alice');
+    await alice.keyboard.type('s');
+    await expect(bob.getByRole('status')).toHaveText('Your turn');
+    await expect(alice.getByRole('status')).toHaveText('Waiting for Bob');
+    await bob.screenshot({ path: test.info().outputPath('bob.png') });
+    expect(problems).toEqual([[], []]);
+});

@@ -1,8 +1,12 @@
 # NetHack for several players
 
 A server that runs NetHack games and a client for the browser. The design is
-in `DEVEL/multihero-plan.md`; it is being built in stages. **So far a game has
-one hero**, who is played in the browser.
+in `DEVEL/multihero-plan.md`; it is being built in stages.
+
+A game has one to six heroes, each played in a browser of their own. **With
+more than one, it is not finished yet**: heroes can't fight each other or
+leave the first level, and such a game can't be saved, so it is lost when the
+server stops.
 
 ## Running it
 
@@ -15,14 +19,15 @@ tree:
     MULTIHERO_PASSWORD=... npm start -- --engine /some/directory/playground
 
 Then open http://127.0.0.1:8080/. The password is needed to create a game.
-Creating one gives a link, which is the key to its hero.
+Each player gets a link, which is the key to their hero. The game starts when
+everybody has chosen one, or when its creator starts it without the others.
 
 `--games DIR` says where games are kept (`games/`), `--port` and `--host` where
 the server listens. It has no encryption of its own: to let others in, put a
 reverse proxy with TLS in front, and give the address that players see with
 `--origin https://...` if the proxy changes the `Host` header.
 
-^C saves all games and stops the server. They go on when their players come
+^C saves the games with one hero and stops the server. They go on when their players come
 back.
 
 ## Tests
@@ -30,7 +35,7 @@ back.
     npm test                # needs a C compiler; several minutes
     npm run test:browser    # npx playwright install chromium, once
 
-`NH_TESTTURNS=3000 npm test` plays shorter games in `regression.test.mjs`.
+`NH_TESTTURNS=3000 npm test` plays shorter games in `regression` and `heroes`.
 
 | Test | What it shows |
 |---|---|
@@ -38,4 +43,5 @@ back.
 | `classification` | every variable of the core is known to belong to a hero, a level or the game |
 | `engine` | the engine's server mode, without a server |
 | `server` | the server with real engines |
+| `heroes` | games with several heroes, fuzzed and played by scripted clients |
 | `browser/` | the client in Chromium |

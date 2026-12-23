@@ -372,13 +372,30 @@ discard_flashes(void)
 /* (mon->mx == 0) implies migrating */
 #define mon_is_local(mon) ((mon)->mx > 0)
 
+/* a light that belonged to 'from' belongs to 'to' now; used when a hero is
+   parked or made active */
+void
+light_change_monst(struct monst *from, struct monst *to)
+{
+    light_source *ls;
+
+    for (ls = gl.light_base; ls; ls = ls->next)
+        if (ls->type == LS_MONSTER && ls->id.a_monst == from)
+            ls->id.a_monst = to;
+}
+
 struct monst *
 find_mid(unsigned nid, unsigned fmflags)
 {
     struct monst *mtmp;
 
-    if ((fmflags & FM_YOU) && nid == 1)
-        return &gy.youmonst;
+    if (fmflags & FM_YOU) {
+        if (nid == gy.youmonst.m_id || nid == 1)
+            return (nid == gy.youmonst.m_id) ? &gy.youmonst
+                                             : hero_monst(nid);
+        if (gh.nheroes > 1 && (mtmp = hero_monst(nid)) != 0)
+            return mtmp;
+    }
     if (fmflags & FM_FMON)
         for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)
             if (!DEADMONSTER(mtmp) && mtmp->m_id == nid)
@@ -399,7 +416,8 @@ whereis_mon(struct monst *mon, unsigned fmflags)
 {
     struct monst *mtmp;
 
-    if ((fmflags & FM_YOU) && mon == &gy.youmonst)
+    if ((fmflags & FM_YOU)
+        && (mon == &gy.youmonst || hero_of_proxy(mon) >= 0))
         return FM_YOU;
     if (fmflags & FM_FMON)
         for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)

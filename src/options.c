@@ -7196,8 +7196,10 @@ initoptions_init(void)
     reset_commands(TRUE); /* init */
 
     /* initialize the random number generator(s) */
-    init_random(rn2);
-    init_random(rn2_on_display_rng);
+    if (!gh.active_hero) { /* once in a game with several heroes */
+        init_random(rn2);
+        init_random(rn2_on_display_rng);
+    }
 
     go.opt_phase = builtin_opt;
     for (i = 0; allopt[i].name; i++) {
@@ -7454,7 +7456,7 @@ allopt_array_init(void)
      && NH_DEVEL_STATUS != NH_STATUS_POSTRELEASE)
                 if (allopt[i].opttyp == BoolOpt
                     && allopt[i].initval != allopt[i].opt_in_out)
-                    if (wizard)
+                    if (wizard && !gh.active_hero)
                         impossible("conflicting option init for %s: %s is %s, %s is %s",
                                    allopt[i].name,
                                    "opt_in_out",

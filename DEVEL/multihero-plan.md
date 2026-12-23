@@ -117,12 +117,15 @@ game-wide fields forward from the outgoing copy:
 
 `gg.gbuf` is large; make it a pointer to the active hero's array instead of copying it.
 
+The other heroes start as copies of the first one's state, made before the options are read
+(`heroes_create()`). At that moment the state is blank, and the only pointers in it that lead to
+something that changes later are `gg.gbuf` and the glyph map; each hero gets their own of both.
+
 **Glyph map.** `glyphmap[]` turns a glyph into a symbol number, colour and tile. The `color` option,
 custom colours and UTF-8 symbols are all built into it, so each hero needs their own, about 300 KB.
 Hero 0 keeps the existing array, and the uses of it (about 25, in 6 files of `src/`) go through a
-pointer that `hero_switch()` changes. Copy the array for the other heroes after `shuffle_tiles()`
-has run, clear the `u` pointers, which the copies must not share, and apply each hero's own
-customisations.
+pointer that `hero_switch()` changes. The copies for the other heroes are made before any
+customisation, so they share nothing, and get the tile numbers after `shuffle_tiles()` has run.
 
 **The Rogue level** has its own symbols, which `goto_level()` switches on and off for the whole
 program (`src/do.c:1686`). As the symbols are per hero, a hero there no longer affects one
@@ -211,8 +214,8 @@ or a monster walks past while Bob isn't active, nothing tells Bob's screen. Reca
 can see isn't enough either: `vision_recalc()` redraws only squares that came into or went out of
 sight.
 
-So after each action, and after each pass of `movemon()`, call `hero_refresh(i)` for every other
-hero on the level: switch to them, recalculate their vision, call `newsym()` for each square they
+So after each action, also one that takes no time, and after the monsters have moved,
+`heroes_refresh()` does this for every hero on the level: switch to them, recalculate their vision, call `newsym()` for each square they
 can see, then `see_monsters()`, the status line, and flush. Only what changed is sent, because
 `show_glyph()` compares with the hero's own `gg.gbuf`; that holds for every kind of interface. It
 must not use random numbers other than the display RNG (`rn2_on_display_rng()`, for
@@ -935,9 +938,12 @@ checked-out branch. Leave `nhweb/` (build output left from the `bruce` branch), 
    plays in the browser and can reconnect. This tests the client-server part without the
    complication of several heroes.
 5. **Several heroes on one level**: starting a game (4.4), several places in 8.4, proxies,
-   `hero_refresh()`, `choose_hero()`, pet ownership, two browsers, test 8, and the placing part of
-   test 9. Hero-on-hero attacks and level changes refused, and no saving. Until stage 8, a game can't
-   start while a player who has chosen a hero is away.
+   `heroes_refresh()`, `choose_hero()`, pet ownership, two browsers, test 3, the part of test 8 with
+   two terminals, and the placing part of test 9. Hero-on-hero attacks and level changes refused, and
+   no saving. Until stage 8, a game can't start while a player who has chosen a hero is away.
+   Until stage 6, `is_hero_spared()` keeps anything from happening to a proxy, in the functions that
+   5.3 redirects. Still to be written: the recording interface of test 8 (stage 8, which needs it for
+   saved games), and the check in test 9 that the places are connected to the stairs (stage 9).
 6. **Death and combat**: sections 10, 5.2 and 5.3.
 7. **Different levels**: section 9, 6.3 and 6.4, with the Rogue level part of test 8.
 8. **Saving and restarting**: section 12, 9.1 and 8.6, with the saving part of test 8.

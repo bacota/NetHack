@@ -680,6 +680,8 @@ find_targ(
             return &gy.youmonst;
 
         if ((targ = m_at(curx, cury)) != 0) {
+            if (hero_of_proxy(targ) >= 0)
+                return (struct monst *) 0; /* some other hero */
             /* Is the monster visible to the pet? */
             if ((!targ->minvis || perceives(mtmp->data)) && !targ->mundetected
                 /* if a long worm, only accept the head as a target */

@@ -18,6 +18,10 @@
       <label for="password">Password for creating games</label>
       <input id="password" type="password" required>
     </p>
+    <p>
+      <label for="places-wanted">Players</label>
+      <input id="places-wanted" type="number" min="1" max="6" value="1" required>
+    </p>
     <p><button type="submit">Create</button></p>
   </form>
 </main>
@@ -47,8 +51,17 @@
     </p>
     <p><button type="submit">Play</button></p>
   </form>
+  <p id="hero-waiting" hidden>The game starts when every player has chosen a
+    hero. Until then you can change yours.</p>
   <h2>Players</h2>
   <ul id="places"></ul>
+  <p><button id="start" type="button" hidden>Start without the others</button></p>
+  <section id="invite" hidden>
+    <h2>Links for the other players</h2>
+    <p class="hint">Give one to each of them. Whoever has a link plays that
+      hero.</p>
+    <ol id="links"></ol>
+  </section>
   <section class="notes">
     <h2>Notes</h2>
     <ul>

@@ -1568,6 +1568,9 @@ see_monsters(void)
         gw.warn_obj_cnt = new_warn_obj_cnt;
     }
 
+    if (gh.nheroes > 1)
+        heroes_newsym(); /* they aren't on the fmon list */
+
     /* when mounted, hero's location gets caught by monster loop */
     if (!u.usteed)
         newsym(u.ux, u.uy);

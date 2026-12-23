@@ -181,6 +181,7 @@ struct edog {
     int revivals;             /* count pet deaths */
     int mhpmax_penalty;       /* while starving, points reduced */
     Bitfield(killed_by_u, 1); /* you attempted to kill him */
+    uchar owner;              /* number of the hero it belongs to */
 };
 
 /***

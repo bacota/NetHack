@@ -42,6 +42,10 @@ staticfn void save_adjust_levelflags(long);
 int
 dosave(void)
 {
+    if (gh.nheroes > 1) {
+        pline("Games with several heroes can't be saved yet.");
+        return ECMD_OK;
+    }
     clear_nhwindow(WIN_MESSAGE);
     if (y_n("Really save?") == 'n') {
         clear_nhwindow(WIN_MESSAGE);
@@ -79,6 +83,8 @@ dosave0(void)
     NHFILE *nhfp, *onhfp;
     int res = 0;
 
+    if (gh.nheroes > 1)
+        return 0; /* not possible yet */
     program_state.saving++; /* inhibit status and perm_invent updates */
     notice_mon_off();
     /* we may get here via hangup signal, in which case we want to fix up

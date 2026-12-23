@@ -558,7 +558,7 @@ dosinkring(struct obj *obj)
         ideed = FALSE;
         for (otmp = svl.level.objects[u.ux][u.uy]; otmp; otmp = otmp2) {
             otmp2 = otmp->nexthere;
-            if (otmp != uball && otmp != uchain
+            if (!is_heros_ball_or_chain(otmp)
                 && !obj_resists(otmp, 1, 99)) {
                 if (!Blind) {
                     pline("Suddenly, %s %s from the sink!", doname(otmp),
@@ -1517,6 +1517,10 @@ goto_level(
     boolean do_fall_dmg = FALSE;
     schar prev_temperature = svl.level.flags.temperature;
 
+    if (gh.nheroes > 1) { /* only one level is played so far */
+        You("feel that you should stay with the others.");
+        return;
+    }
     if (dunlev(newlevel) > dunlevs_in_dungeon(newlevel))
         newlevel->dlevel = dunlevs_in_dungeon(newlevel);
     if (newdungeon) {

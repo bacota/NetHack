@@ -230,6 +230,10 @@ main(int argc, char *argv[])
     vision_init();
 
     init_sound_disp_gamewindows();
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        herosrv_other_heroes();
+#endif
 
     /*
      * First, try to find and restore a save file for specified character.

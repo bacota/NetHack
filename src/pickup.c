@@ -1840,7 +1840,8 @@ pickup_object(
     if (!Blind)
         observe_object(obj);
 
-    if (obj == uchain) { /* do not pick up attached chain */
+    if (obj == uchain /* do not pick up attached chain */
+        || is_others_ball_or_chain(obj)) {
         return 0;
     } else if (obj->where == OBJ_MINVENT && obj->owornmask != 0L
                && engulfing_u(obj->ocarry)) {

@@ -25,6 +25,12 @@ typedef void (*hero_state_fn)(genericptr_t, size_t);
 #define HERO(i, type, var) \
     (*(type *) hero_state_ptr(i, (genericptr_t) &(var)))
 
+/* for something that is done for every hero, in order; leaves the last one
+   active, so hero_switch() back afterwards.  With one hero it does nothing
+   but run the statement once. */
+#define for_each_hero(i) \
+    for ((i) = 0; (i) < gh.nheroes && (hero_switch(i), TRUE); ++(i))
+
 /* is this the game of a server?  See sys/unix/herosrv.c */
 #ifndef HERO_SERVER
 #define is_hero_server FALSE

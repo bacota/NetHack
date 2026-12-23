@@ -69,7 +69,8 @@ set_uasmon(void)
     boolean was_vampshifter = valid_vampshiftform(gy.youmonst.cham, u.umonnum);
 
     set_mon_data(&gy.youmonst, mdat);
-    gy.youmonst.m_id = 1;
+    if (!gy.youmonst.m_id)
+        gy.youmonst.m_id = 1; /* heroes after the first have another one */
 
     if (Protection_from_shape_changers)
         gy.youmonst.cham = NON_PM;

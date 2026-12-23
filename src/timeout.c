@@ -2238,6 +2238,7 @@ void
 run_timers(void)
 {
     timer_element *curr;
+    int was_active = gh.active_hero, owner;
 
     /*
      * Always use the first element.  Elements may be added or deleted at
@@ -2248,12 +2249,18 @@ run_timers(void)
         curr = gt.timer_base;
         gt.timer_base = curr->next;
 
-        if (curr->kind == TIMER_OBJECT)
+        if (curr->kind == TIMER_OBJECT) {
             (curr->arg.a_obj)->timed--;
+            /* "your lamp has gone out" is for whoever has the lamp */
+            if (gh.nheroes > 1
+                && (owner = hero_carrying(curr->arg.a_obj)) >= 0)
+                hero_switch(owner);
+        }
         (*timeout_funcs[curr->func_index].f)(&curr->arg, curr->timeout);
         (void) memset((genericptr_t) curr, 0, sizeof(timer_element));
         free((genericptr_t) curr);
     }
+    hero_switch(was_active);
 }
 
 /*

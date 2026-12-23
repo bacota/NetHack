@@ -259,8 +259,6 @@ herosrv_start(const char *fname)
         server_error("no control channel", "");
     if (!nslots)
         server_error("no heroes", "");
-    if (nslots > 1)
-        server_error("only one hero is possible so far", "");
     for (i = 0; i < nslots; ++i) {
         check_hero(&slots[i]);
         for (j = 0; j < i; ++j)
@@ -270,6 +268,27 @@ herosrv_start(const char *fname)
     /* a closed descriptor is noticed when it is read */
     (void) signal(SIGPIPE, SIG_IGN);
     is_hero_server = TRUE;
+    heroes_create(nslots);
+}
+
+/* options and windows of the heroes after the first, for whom main() does
+   the same */
+void
+herosrv_other_heroes(void)
+{
+    int i;
+
+    for (i = 1; i < nslots; ++i) {
+        hero_switch(i);
+        initoptions();
+        u.uhp = 1;
+        herosrv_hero();
+        init_nhwindows((int *) 0, (char **) 0);
+        herosrv_name();
+        vision_init();
+        init_sound_disp_gamewindows();
+    }
+    hero_switch(0);
 }
 
 void

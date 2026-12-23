@@ -16,6 +16,7 @@ staticfn long mm_2way_aggression(struct monst *, struct monst *);
 staticfn long mm_aggression(struct monst *, struct monst *);
 staticfn long mm_displacement(struct monst *, struct monst *);
 staticfn void mon_leaving_level(struct monst *);
+staticfn void unstuck_hero(struct monst *);
 staticfn void m_detach(struct monst *, struct permonst *, boolean);
 staticfn void set_mon_min_mhpmax(struct monst *, int);
 staticfn void lifesaved_monster(struct monst *);
@@ -257,6 +258,7 @@ sanity_check_single_mon(
 void
 mon_sanity_check(void)
 {
+    int i;
     coordxy x, y;
     struct monst *mtmp, *m;
 
@@ -270,10 +272,11 @@ mon_sanity_check(void)
         if (!isok(x, y) && !(mtmp->isgd && x == 0 && y == 0)) {
             impossible("mon (%s) claims to be at <%d,%d>?",
                        fmt_ptr((genericptr_t) mtmp), x, y);
-        } else if (mtmp == u.usteed) {
+        } else if ((i = hero_riding(mtmp)) >= 0) {
             /* steed is in fmon list but not on the map; its
                <mx,my> coordinates should match hero's location */
-            if (x != u.ux || y != u.uy)
+            if (x != HERO(i, struct you, u).ux
+                || y != HERO(i, struct you, u).uy)
                 impossible("steed (%s) claims to be at <%d,%d>?",
                            fmt_ptr((genericptr_t) mtmp), x, y);
         } else if (svl.level.monsters[x][y] != mtmp) {
@@ -292,7 +295,8 @@ mon_sanity_check(void)
 
     for (x = 1; x < COLNO; x++)
         for (y = 0; y < ROWNO; y++)
-            if ((mtmp = svl.level.monsters[x][y]) != 0) {
+            if ((mtmp = svl.level.monsters[x][y]) != 0
+                && hero_of_proxy(mtmp) < 0) {
                 for (m = fmon; m; m = m->nmon)
                     if (m == mtmp)
                         break;
@@ -1215,6 +1219,9 @@ m_calcdistress(struct monst *mtmp)
 boolean
 movemon_singlemon(struct monst *mtmp)
 {
+    if (gh.nheroes > 1 && !DEADMONSTER(mtmp) && !mon_offmap(mtmp))
+        hero_switch(choose_hero(mtmp));
+
     /* end monster movement early if hero is flagged to leave the level */
     if (u.utotype
 #ifdef SAFERHANGUP
@@ -1406,7 +1413,17 @@ m_consume_obj(struct monst *mtmp, struct obj *otmp)
     }
     if (Has_contents(otmp))
         meatbox(mtmp, otmp);
-    if (otmp == uball) {
+    if (is_others_ball_or_chain(otmp)) {
+        int was_active = gh.active_hero;
+        boolean is_ball;
+
+        hero_switch(hero_chained_to(otmp));
+        is_ball = (otmp == uball);
+        unpunish(); /* frees uchain */
+        if (is_ball)
+            delobj(otmp);
+        hero_switch(was_active);
+    } else if (otmp == uball) {
         unpunish();
         delobj(otmp);
     } else if (otmp == uchain) {
@@ -1582,7 +1599,7 @@ meatobj(struct monst *mtmp) /* for gelatinous cubes */
                     && !resists_ston(mtmp))
                    /* don't engulf boulders and statues or ball&chain */
                    || otmp->oclass == ROCK_CLASS
-                   || otmp == uball || otmp == uchain
+                   || is_heros_ball_or_chain(otmp)
                    /* normally mtmp won't have stepped onto scare monster
                       scroll, but if it does, don't eat or engulf that
                       (note: scrolls inside eaten containers will still
@@ -2315,6 +2332,10 @@ mfndpos(
                         struct monst *mtmp2 = m_at(nx, ny);
                         long mmflag = flag | mm_aggression(mon, mtmp2);
 
+                        /* monsters attack only the hero they have chosen,
+                           see choose_hero() */
+                        if (hero_of_proxy(mtmp2) >= 0)
+                            continue;
                         if (mmflag & ALLOW_M) {
                             data->info[cnt] |= ALLOW_M;
                             if (mtmp2->mtame) {
@@ -2546,7 +2567,7 @@ replmon(struct monst *mtmp, struct monst *mtmp2)
     relmon(mtmp, (struct monst **) 0);
 
     /* finish adding its replacement */
-    if (mtmp != u.usteed) /* don't place steed onto the map */
+    if (hero_riding(mtmp) < 0) /* don't place steed onto the map */
         place_monster(mtmp2, mtmp2->mx, mtmp2->my);
     if (mtmp2->wormno)      /* update level.monsters[wseg->wx][wseg->wy] */
         place_wsegs(mtmp2, mtmp); /* locations to mtmp2 not mtmp. */
@@ -2563,6 +2584,7 @@ replmon(struct monst *mtmp, struct monst *mtmp2)
         set_ustuck(mtmp2);
     if (u.usteed == mtmp)
         u.usteed = mtmp2;
+    heroes_replace_monst(mtmp, mtmp2); /* the same for the others */
     if (mtmp2->isshk)
         replshk(mtmp, mtmp2);
 
@@ -2752,6 +2774,7 @@ m_detach(
     boolean due_to_death)
 {
     coordxy mx = mtmp->mx, my = mtmp->my;
+    int rider;
 
     if (mtmp->mleashed)
         m_unleash(mtmp, FALSE);
@@ -2812,8 +2835,14 @@ m_detach(
     }
 
     /* hero is thrown from his steed when it dies or gets genocided */
-    if (mtmp == u.usteed)
+    if ((rider = hero_riding(mtmp)) >= 0) {
+        int was_active = gh.active_hero;
+
+        hero_switch(rider);
         dismount_steed(DISMOUNT_GENERIC);
+        hero_switch(was_active);
+    }
+    heroes_forget_monst(mtmp);
     return;
 }
 
@@ -3098,6 +3127,9 @@ mondead(struct monst *mtmp)
     struct permonst *mptr;
     boolean be_sad;
     int mndx;
+    if (is_hero_spared(mtmp))
+        return;
+
 
     /* potential pet message; always clear global flag */
     be_sad = iflags.sad_feeling;
@@ -3282,6 +3314,8 @@ mondied(struct monst *mdef)
 void
 mongone(struct monst *mdef)
 {
+    if (is_hero_spared(mdef))
+        return;
     mdef->mhp = 0; /* can skip some inventory bookkeeping */
 
     /* dead vault guard is actually kept at coordinate <0,0> until
@@ -3306,6 +3340,8 @@ monstone(struct monst *mdef)
     coordxy x = mdef->mx, y = mdef->my;
     boolean wasinside = FALSE;
 
+    if (is_hero_spared(mdef))
+        return;
     /* vampshifter reverts to vampire;
        3.6.3: also used to unshift shape-changed sandestin */
     if (!vamp_stone(mdef))
@@ -3452,8 +3488,9 @@ set_ustuck(struct monst *mtmp)
     }
 }
 
-void
-unstuck(struct monst *mtmp)
+/* 'mtmp' lets go of the active hero */
+staticfn void
+unstuck_hero(struct monst *mtmp)
 {
     if (u.ustuck == mtmp) {
         struct permonst *ptr = mtmp->data;
@@ -3467,6 +3504,7 @@ unstuck(struct monst *mtmp)
             gm.mswallower = (struct monst *) 0;
             u.ux = mtmp->mx;
             u.uy = mtmp->my;
+            hero_make_room();
             if (Punished && uchain->where != OBJ_FLOOR)
                 placebc();
             gv.vision_full_recalc = 1;
@@ -3482,6 +3520,19 @@ unstuck(struct monst *mtmp)
                                   || attacktype(ptr, AT_HUGS)))
             mtmp->mspec_used = rnd(2);
     }
+}
+
+void
+unstuck(struct monst *mtmp)
+{
+    int i, was_active = gh.active_hero;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (HERO(i, struct you, u).ustuck == mtmp) {
+            hero_switch(i);
+            unstuck_hero(mtmp);
+        }
+    hero_switch(was_active);
 }
 
 void
@@ -3975,6 +4026,8 @@ mnexto(struct monst *mtmp, unsigned int rlocflags)
 {
     coord mm;
 
+    if (is_hero_spared(mtmp))
+        return;
     if (mtmp == u.usteed) {
         /* Keep your steed in sync with you instead */
         mtmp->mx = u.ux;
@@ -5311,6 +5364,8 @@ newcham(
     struct permonst *olddata = mtmp->data;
     char *p, oldname[BUFSZ], l_oldname[BUFSZ];
 
+    if (is_hero_spared(mtmp))
+        return 0;
     /* Riders are immune to polymorph and green slime
        (but apparent Rider might actually be a doppelganger) */
     if (mtmp->cham == NON_PM) { /* not a shapechanger */

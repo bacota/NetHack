@@ -51,6 +51,7 @@ initedog(struct monst *mtmp, boolean everything)
     mtmp->mtame = max(minimumtame, mtmp->mtame);
     mtmp->mpeaceful = 1;
     mtmp->mavenge = 0;
+    edogp->owner = (uchar) gh.active_hero;
     set_malign(mtmp); /* recalc alignment now that it's tamed */
     if (everything) {
         mtmp->mleashed = 0;
@@ -904,6 +905,8 @@ migrate_to_level(
     coordxy mx = mtmp->mx, my = mtmp->my; /* <mx,my> needed below */
     int num_segs; /* count of worm segments */
 
+    if (is_hero_spared(mtmp))
+        return;
     if (mtmp->mleashed) {
         mtmp->mtame--;
         m_unleash(mtmp, TRUE);
@@ -1159,6 +1162,8 @@ tamedog(
 {
     boolean blessed_scroll = FALSE;
 
+    if (is_hero_spared(mtmp))
+        return FALSE;
     if (obj && (obj->oclass == SCROLL_CLASS || obj->oclass == SPBOOK_CLASS)) {
         blessed_scroll = obj->blessed ? TRUE : FALSE;
         /* the rest of this routine assumes 'obj' represents food */

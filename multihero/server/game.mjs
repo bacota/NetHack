@@ -63,7 +63,7 @@ export class Game {
     #starting = null;   // promise
     #isStopRequested = false;
     #isClosing = false;
-    #graceTimer = null;
+    #graceTimers = [];  // for each place whose player has gone
 
     constructor({ dir, server, meta }) {
         this.#dir = dir;
@@ -116,6 +116,9 @@ export class Game {
     get state() { return this.#meta.state; }
     get playerIds() { return this.#meta.places.map((place) => place.playerId); }
 
+    // -1 after the place has been dropped
+    placeOf(playerId) { return this.playerIds.indexOf(playerId); }
+
     async #store() {
         const file = path.join(this.#dir, 'game.json');
         await fs.writeFile(`${file}.new`, `${JSON.stringify(this.#meta, null, 1)}\n`);
@@ -149,7 +152,8 @@ export class Game {
             refuse('This server has no games for that kind of client.');
         this.#connections[place]?.close('replaced');
         this.#connections[place] = connection;
-        clearTimeout(this.#graceTimer);
+        clearTimeout(this.#graceTimers[place]);
+        this.#engine?.setAutomatic(place, false);
         connection.send({
             type: 'hello', game: this.id, place, protocol: 1, state: this.state,
             rules: this.#server.rules,
@@ -165,14 +169,26 @@ export class Game {
         }
     }
 
-    disconnect({ place, connection }) {
+    disconnect({ connection }) {
         connection.detach?.();
-        if (this.#connections[place] !== connection)
+        const place = this.#connections.indexOf(connection);
+        if (place < 0)
             return;             // another one has replaced it
         this.#connections[place] = null;
         this.#sendLobby();
-        if (this.state === 'running' && this.#connections.every((c) => c === null))
-            this.#graceTimer = setTimeout(() => this.#requestStop(), this.#server.graceMs);
+        if (this.state === 'running')
+            this.#graceTimers[place] = setTimeout(() => this.#playWithout(place),
+                                                  this.#server.graceMs);
+    }
+
+    // a player hasn't come back
+    #playWithout(place) {
+        // with several heroes the game can't be saved yet (stage 8 of the
+        // plan); when all are automatic, the engine waits
+        if (this.#connections.length === 1)
+            this.#requestStop();
+        else
+            this.#engine?.setAutomatic(place, true);
     }
 
     #showScreen(place) {
@@ -195,8 +211,7 @@ export class Game {
     }
 
     async chooseHero({ place, choice }) {
-        if (this.state !== 'gathering')
-            refuse('The game has already started.');
+        this.#checkGathering();
         const { name, options = '' } = choice;
         if (!isValidName(name))
             refuse('A name has 1 to 31 letters and digits.');
@@ -219,6 +234,33 @@ export class Game {
         this.#sendLobby();
         if (this.#meta.places.every((p) => p.hero) && this.#connections.every((c) => c))
             await this.#start();
+    }
+
+    #checkGathering() {
+        if (this.state !== 'gathering' || this.#starting)
+            refuse('The game has already started.');
+    }
+
+    // whoever created the game doesn't want to wait for more players
+    async startEarly({ place }) {
+        const { places } = this.#meta;
+        this.#checkGathering();
+        if (place !== 0)
+            refuse('Only the player who created the game can start it.');
+        if (!places[0].hero)
+            refuse('Choose your own hero first.');
+        const away = places.find(({ hero }, i) => hero && !this.#connections[i]);
+        if (away)
+            refuse(`The player of ${away.hero.name} isn't connected.`);
+        this.#connections.forEach((connection, i) => {
+            if (!places[i].hero)
+                connection?.close('started without you');
+        });
+        this.#connections = this.#connections.filter((_, i) => places[i].hero);
+        this.#meta.places = places.filter(({ hero }) => hero);
+        // the numbers of the places have changed
+        this.#connections.forEach((connection, i) => connection.send({ type: 'place', place: i }));
+        await this.#start();
     }
 
     chat({ place, text }) {
@@ -311,7 +353,7 @@ export class Game {
     // the server stops
     async close() {
         this.#isClosing = true;
-        clearTimeout(this.#graceTimer);
+        this.#graceTimers.forEach(clearTimeout);
         await this.#starting;
         const engine = this.#engine;
         if (engine) {

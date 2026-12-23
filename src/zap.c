@@ -666,6 +666,13 @@ get_obj_location(
 {
     switch (obj->where) {
     case OBJ_INVENT:
+        if (gh.nheroes > 1) { /* it needn't be the active hero's */
+            struct you *you = &HERO(hero_carrying(obj), struct you, u);
+
+            *xp = you->ux;
+            *yp = you->uy;
+            return TRUE;
+        }
         *xp = u.ux;
         *yp = u.uy;
         return TRUE;
@@ -1532,7 +1539,7 @@ polyuse(struct obj *objhdr, int mat, int minwt)
         otmp2 = otmp->nexthere;
         if (svc.context.bypasses && otmp->bypass)
             continue;
-        if (otmp == uball || otmp == uchain)
+        if (is_heros_ball_or_chain(otmp))
             continue;
         if (obj_resists(otmp, 0, 0))
             continue; /* preserve unique objects */
@@ -2200,7 +2207,7 @@ bhito(struct obj *obj, struct obj *otmp)
     if (!(obj->where == OBJ_FLOOR || otmp->otyp == SPE_STONE_TO_FLESH))
         impossible("bhito: obj is not floor or Stone To Flesh spell");
 
-    if (obj == uball) {
+    if (obj == uball || is_others_ball_or_chain(obj)) {
         res = 0;
     } else if (obj == uchain) {
         if (otmp->otyp == WAN_OPENING || otmp->otyp == SPE_KNOCK) {
@@ -3189,6 +3196,8 @@ cancel_monst(struct monst *mdef, struct obj *obj, boolean youattack,
         your[] = "your"; /* should be extern */
     boolean youdefend = (mdef == &gy.youmonst);
 
+    if (is_hero_spared(mdef))
+        return FALSE;
     if (youdefend ? (!youattack && Antimagic)
                   : resist(mdef, obj->oclass, 0, NOTELL))
         return FALSE; /* resisted cancellation */

@@ -449,6 +449,12 @@ do_attack(struct monst *mtmp)
 {
     struct permonst *mdat = mtmp->data;
 
+    if (hero_of_proxy(mtmp) >= 0) { /* fighting other heroes: not yet */
+        You("stop.  %s is in the way!", Monnam(mtmp));
+        end_running(TRUE);
+        return TRUE;
+    }
+
     /* This section of code provides protection against accidentally
      * hitting peaceful (like '@') and tame (like 'd') monsters.
      * Protection is provided as long as player is not: blind, confused,

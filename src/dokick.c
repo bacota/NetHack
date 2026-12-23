@@ -515,7 +515,7 @@ really_kick_object(coordxy x, coordxy y)
 
     /* gk.kickedobj should always be set due to conditions of call */
     if (!gk.kickedobj || gk.kickedobj->otyp == BOULDER
-        || gk.kickedobj == uball || gk.kickedobj == uchain)
+        || is_heros_ball_or_chain(gk.kickedobj))
         return 0;
 
     if ((trap = t_at(x, y)) != 0) {
@@ -1565,7 +1565,7 @@ impact_drop(
             continue;
         /* number of objects in the pile */
         oct += obj->quan;
-        if (obj == uball || obj == uchain)
+        if (is_heros_ball_or_chain(obj))
             continue;
         /* an object in use, such as a bag of holding blowing up, stays */
         if (obj->in_use)

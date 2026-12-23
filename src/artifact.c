@@ -110,9 +110,14 @@ hack_artifacts(void)
 void
 init_artifacts(void)
 {
+    int i;
+
     (void) memset((genericptr_t) artiexist, 0, sizeof artiexist);
     (void) memset((genericptr_t) artidisco, 0, sizeof artidisco);
-    hack_artifacts();
+    for_each_hero(i)
+        if (hero_has_new_role())
+            hack_artifacts();
+    hero_switch(0);
 }
 
 void

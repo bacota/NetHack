@@ -494,6 +494,8 @@ mon_adjust_speed(
     boolean give_msg = !gi.in_mklev, petrify = FALSE;
     unsigned int oldspeed = mon->mspeed;
 
+    if (is_hero_spared(mon))
+        return;
     switch (adjust) {
     case 2:
         mon->permspeed = MFAST;

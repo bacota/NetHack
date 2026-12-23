@@ -2820,8 +2820,9 @@ find_oid(unsigned int id)
     int i;
 
     /* first check various obj lists directly */
-    if ((obj = o_on(id, gi.invent)) != 0)
-        return obj;
+    for (i = 0; i < gh.nheroes; ++i)
+        if ((obj = o_on(id, HERO(i, struct obj *, gi.invent))) != 0)
+            return obj;
     if ((obj = o_on(id, fobj)) != 0)
         return obj;
     if ((obj = o_on(id, svl.level.buriedobjlist)) != 0)

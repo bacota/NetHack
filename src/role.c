@@ -1981,6 +1981,7 @@ role_init(void)
 {
     int alignmnt;
     struct permonst *pm;
+    boolean is_new_role;
 
     /* Strip the role letter out of the player name.
      * This is included for backwards compatibility.
@@ -2023,9 +2024,11 @@ role_init(void)
     /* Initialize gu.urole and gu.urace */
     gu.urole = roles[flags.initrole];
     gu.urace = races[flags.initrace];
+    /* heroes of the same role share a quest, made for the first of them */
+    is_new_role = hero_has_new_role();
 
     /* Fix up the quest leader */
-    if (gu.urole.ldrnum != NON_PM) {
+    if (is_new_role && gu.urole.ldrnum != NON_PM) {
         pm = &mons[gu.urole.ldrnum];
         pm->msound = MS_LEADER;
         pm->mflags2 |= (M2_PEACEFUL);
@@ -2040,14 +2043,14 @@ role_init(void)
     }
 
     /* Fix up the quest guardians */
-    if (gu.urole.guardnum != NON_PM) {
+    if (is_new_role && gu.urole.guardnum != NON_PM) {
         pm = &mons[gu.urole.guardnum];
         pm->mflags2 |= (M2_PEACEFUL);
         pm->maligntyp = alignmnt * 3;
     }
 
     /* Fix up the quest nemesis */
-    if (gu.urole.neminum != NON_PM) {
+    if (is_new_role && gu.urole.neminum != NON_PM) {
         pm = &mons[gu.urole.neminum];
         pm->msound = MS_NEMESIS;
         pm->mflags2 &= ~(M2_PEACEFUL);

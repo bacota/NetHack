@@ -32,6 +32,13 @@ staticfn void hero_new_turn_late(void);
 staticfn void level_move_terrain(void);
 staticfn void hero_count_helpless(void);
 staticfn void new_turn(void);
+staticfn void heroes_new_turn(void);
+staticfn boolean can_some_hero_move(void);
+staticfn void heroes_round(void);
+staticfn void hero_reroll(void);
+staticfn void hero_start(void);
+staticfn boolean is_open_place(coordxy, coordxy);
+staticfn void hero_near_upstairs(void);
 staticfn void hero_took_time(void);
 staticfn void hero_input_phase(void);
 staticfn boolean monsters_phase(void);
@@ -464,6 +471,98 @@ new_turn(void)
     hero_count_helpless();
 }
 
+/* the same as new_turn() for several heroes on the level */
+staticfn void
+heroes_new_turn(void)
+{
+    int i;
+
+    for_each_hero(i)
+        gw.were_changes = 0L;
+    level_new_turn();
+    for_each_hero(i)
+        hero_new_movement();
+
+    game_new_turn();
+#ifdef NH_TESTSEED
+    testseed_turn();
+#endif
+    l_nhcore_call(NHCORE_MOVELOOP_TURN);
+
+    for_each_hero(i) {
+        hero_new_time();
+        hero_timeouts();
+    }
+    run_timers();
+    run_regions();
+    for_each_hero(i) {
+        hero_new_turn();
+        dosounds();
+    }
+    do_storms();
+    for_each_hero(i)
+        hero_new_turn_late();
+    level_move_terrain();
+    for_each_hero(i)
+        hero_count_helpless();
+}
+
+/* can some hero act before the next turn? */
+staticfn boolean
+can_some_hero_move(void)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (HERO(i, struct you, u).umovement >= NORMAL_SPEED)
+            return TRUE;
+    return FALSE;
+}
+
+/* a round of a game with several heroes: each of them who can acts once,
+   then the monsters do, and then perhaps a new turn begins */
+staticfn void
+heroes_round(void)
+{
+    boolean monscanmove;
+    int i;
+
+    for_each_hero(i) {
+        if (u.umovement < NORMAL_SPEED)
+            continue;
+        do { /* until it takes time */
+            hero_loop_top();
+            hero_input_phase();
+            heroes_refresh(); /* even some of what takes no time is seen */
+        } while (!svc.context.move);
+        u.umovement -= NORMAL_SPEED;
+    }
+
+    for_each_hero(i) {
+        encumber_msg();
+        if (gp.pending_terrain_effects) {
+            svc.context.mon_moving = TRUE;
+            terrain_effects();
+            gp.pending_terrain_effects = no_terrain_effects;
+            svc.context.mon_moving = FALSE;
+        }
+    }
+    svc.context.mon_moving = TRUE;
+    do {
+        monscanmove = movemon();
+    } while (monscanmove && !can_some_hero_move());
+    svc.context.mon_moving = FALSE;
+    for_each_hero(i)
+        mvl_wtcap = near_capacity();
+
+    if (!monscanmove && !can_some_hero_move())
+        heroes_new_turn();
+    for_each_hero(i)
+        if (u.umovement >= NORMAL_SPEED)
+            hero_took_time();
+    heroes_refresh();
+}
+
 /* the monsters on the level move until the hero can act again; returns
    whether some monster can still move */
 staticfn boolean
@@ -720,16 +819,24 @@ maybe_do_tutorial(void)
 void
 moveloop(boolean resuming)
 {
-    moveloop_preamble(resuming);
+    int i;
 
-    if (!resuming)
+    for_each_hero(i)
+        moveloop_preamble(resuming);
+    hero_switch(0);
+
+    /* the tutorial would replace the whole game */
+    if (!resuming && gh.nheroes == 1)
         maybe_do_tutorial();
 
     /* process one deferred option post-tutorial */
     rcfile_only_this_option(opt_mention_decor);
 
     for (;;) {
-        moveloop_core();
+        if (gh.nheroes > 1)
+            heroes_round();
+        else
+            moveloop_core();
     }
 }
 
@@ -899,11 +1006,10 @@ init_sound_disp_gamewindows(void)
 #endif
 }
 
-void
-newgame(void)
+/* let the player reject the active hero's attributes and inventory */
+staticfn void
+hero_reroll(void)
 {
-    int i;
-
 #ifdef SYSCF
     time_t last_reroll_time;
     time_t cur_reroll_time;
@@ -914,57 +1020,6 @@ newgame(void)
 #  define GET_REROLL_TIME(t) (void) time(t);
 # endif
 #endif /* defined(SYSCF) */
-
-    /* make sure welcome messages are given before noticing monsters */
-    notice_mon_off();
-    disp.botlx = TRUE;
-    svc.context.ident = 2;  /* id 1 is reserved for gy.youmonst */
-    svc.context.warnlevel = 1;
-    svc.context.next_attrib_check = 600L; /* arbitrary first setting */
-    svc.context.tribute.enabled = TRUE;   /* turn on 3.6 tributes    */
-    svc.context.tribute.tributesz = sizeof(struct tribute_info);
-    get_nhuuid();
-
-    for (i = LOW_PM; i < NUMMONS; i++)
-        svm.mvitals[i].mvflags = mons[i].geno & G_NOCORPSE;
-
-    init_objects(); /* must be before u_init() */
-
-    flags.pantheon = -1; /* role_init() will reset this */
-    role_init();         /* must be before init_dungeons(), u_init(),
-                          * and init_artifacts() */
-
-    init_dungeons();  /* must be before u_init() to avoid rndmonst()
-                       * creating odd monsters for any tins and eggs
-                       * in hero's initial inventory */
-    init_artifacts(); /* before u_init() in case $WIZKIT specifies
-                       * any artifacts */
-    u_init_misc();
-
-    l_nhcore_init();  /* create a Lua state that lasts until end of game */
-    reset_glyphmap(gm_newgame);
-#ifndef NO_SIGNAL
-    (void) signal(SIGINT, (SIG_RET_TYPE) done1);
-#endif
-#ifdef NEWS
-    if (iflags.news)
-        display_file(NEWS, FALSE);
-#endif
-    /* quest_init();  --  Now part of role_init() */
-
-    mklev();
-    u_on_upstairs();
-    vision_reset();          /* set up internals for level (after mklev) */
-    check_special_room(FALSE);
-
-    if (MON_AT(u.ux, u.uy))
-        mnexto(m_at(u.ux, u.uy), RLOC_NOMSG);
-    (void) makedog();
-
-    u_init_inventory_attrs();
-    docrt();
-    flush_screen(1);
-    bot();
 
 #ifdef SYSCF
     GET_REROLL_TIME(&last_reroll_time);
@@ -994,6 +1049,18 @@ newgame(void)
         u_init_inventory_attrs();
         bot();
     }
+}
+
+/* give the active hero, who is on the map already, their belongings */
+staticfn void
+hero_start(void)
+{
+    u_init_inventory_attrs();
+    docrt();
+    flush_screen(1);
+    bot();
+
+    hero_reroll();
     u_init_skills_discoveries();
 
     if (wizard) {
@@ -1004,6 +1071,137 @@ newgame(void)
     if (flags.legacy) {
         com_pager(u.uroleplay.pauper ? "pauper_legacy" : "legacy");
     }
+}
+
+/* can somebody walk here from the up stairs, without finding secrets? */
+staticfn boolean
+is_open_place(coordxy x, coordxy y)
+{
+    return (isok(x, y) && ACCESSIBLE(levl[x][y].typ)
+            && !sobj_at(BOULDER, x, y));
+}
+
+/* put the active hero, who isn't the first one, on the nearest free place
+   that can be reached from the up stairs */
+staticfn void
+hero_near_upstairs(void)
+{
+    static const coordxy dx[] = { 0, 0, 1, -1, 1, 1, -1, -1 },
+                         dy[] = { 1, -1, 0, 0, 1, -1, 1, -1 };
+    boolean is_found[COLNO][ROWNO];
+    coord queue[COLNO * ROWNO], cc;
+    int first = 0, last = 0, d;
+    coordxy x = HERO(0, struct you, u).ux, y = HERO(0, struct you, u).uy;
+
+    (void) memset((genericptr_t) is_found, 0, sizeof is_found);
+    is_found[x][y] = TRUE;
+    queue[last].x = x, queue[last++].y = y;
+    while (first < last) {
+        cc = queue[first++];
+        if (!MON_AT(cc.x, cc.y) && !t_at(cc.x, cc.y)
+            && !IS_DOOR(levl[cc.x][cc.y].typ)
+            && goodpos(cc.x, cc.y, &gy.youmonst, 0)) {
+            u_on_newpos(cc.x, cc.y);
+            return;
+        }
+        for (d = 0; d < SIZE(dx); ++d) {
+            x = cc.x + dx[d], y = cc.y + dy[d];
+            /* doors can't be passed diagonally */
+            if (!is_open_place(x, y) || is_found[x][y]
+                || (dx[d] && dy[d]
+                    && (IS_DOOR(levl[x][y].typ)
+                        || IS_DOOR(levl[cc.x][cc.y].typ))))
+                continue;
+            is_found[x][y] = TRUE;
+            queue[last].x = x, queue[last++].y = y;
+        }
+    }
+    if (!enexto(&cc, HERO(0, struct you, u).ux, HERO(0, struct you, u).uy,
+                gy.youmonst.data))
+        panic("no place for hero %d", gh.active_hero);
+    u_on_newpos(cc.x, cc.y);
+}
+
+void
+newgame(void)
+{
+    int i;
+
+    /* make sure welcome messages are given before noticing monsters */
+    for_each_hero(i) {
+        notice_mon_off();
+        disp.botlx = TRUE;
+    }
+    hero_switch(0);
+    svc.context.ident = 2;  /* id 1 is reserved for gy.youmonst */
+    for_each_hero(i) {
+        svc.context.warnlevel = 1;
+        svc.context.next_attrib_check = 600L; /* arbitrary first setting */
+    }
+    hero_switch(0);
+    svc.context.tribute.enabled = TRUE;   /* turn on 3.6 tributes    */
+    svc.context.tribute.tributesz = sizeof(struct tribute_info);
+    get_nhuuid();
+
+    for (i = LOW_PM; i < NUMMONS; i++)
+        svm.mvitals[i].mvflags = mons[i].geno & G_NOCORPSE;
+
+    init_objects(); /* must be before u_init() */
+    heroes_share_knowledge();
+
+    for_each_hero(i) {
+        flags.pantheon = -1; /* role_init() will reset this */
+        role_init();         /* must be before init_dungeons(), u_init(),
+                              * and init_artifacts() */
+    }
+    hero_switch(0);
+
+    init_dungeons();  /* must be before u_init() to avoid rndmonst()
+                       * creating odd monsters for any tins and eggs
+                       * in hero's initial inventory */
+    heroes_share_knowledge();
+    init_artifacts(); /* before u_init() in case $WIZKIT specifies
+                       * any artifacts */
+    for_each_hero(i) {
+        u_init_misc();
+        if (i)
+            gy.youmonst.m_id = next_ident(); /* the first one's is 1 */
+    }
+    hero_switch(0);
+
+    l_nhcore_init();  /* create a Lua state that lasts until end of game */
+    for_each_hero(i)
+        reset_glyphmap(gm_newgame);
+    hero_switch(0);
+#ifndef NO_SIGNAL
+    (void) signal(SIGINT, (SIG_RET_TYPE) done1);
+#endif
+#ifdef NEWS
+    if (iflags.news)
+        display_file(NEWS, FALSE);
+#endif
+    /* quest_init();  --  Now part of role_init() */
+
+    mklev();
+    heroes_forget_level();
+    for_each_hero(i) {
+        if (i) {
+            init_mapseen(&u.uz); /* mklev() did it for the first one */
+            hero_near_upstairs();
+        } else {
+            u_on_upstairs();
+        }
+        vision_reset();      /* set up internals for level (after mklev) */
+        check_special_room(FALSE);
+
+        if (MON_AT(u.ux, u.uy))
+            mnexto(m_at(u.ux, u.uy), RLOC_NOMSG);
+    }
+    for_each_hero(i)
+        (void) makedog();
+    for_each_hero(i)
+        hero_start();
+    hero_switch(0);
 
     urealtime.realtime = 0L;
     urealtime.start_timing = getnow();
@@ -1013,13 +1211,15 @@ newgame(void)
 #endif
 
     /* Success! */
-    welcome(TRUE);
-    notice_mon_on(); /* now we can notice monsters */
-    if (a11y.glyph_updates)
-        (void) dolookaround();
-    else
-        notice_all_mons(TRUE);
-    return;
+    for_each_hero(i) {
+        welcome(TRUE);
+        notice_mon_on(); /* now we can notice monsters */
+        if (a11y.glyph_updates)
+            (void) dolookaround();
+        else
+            notice_all_mons(TRUE);
+    }
+    hero_switch(0);
 }
 
 /* show "welcome [back] to NetHack" message at program startup */

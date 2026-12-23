@@ -1573,6 +1573,7 @@ sanity_check(void)
     }
     program_state.in_sanity_check++;
     you_sanity_check();
+    heroes_sanity_check();
     obj_sanity_check();
     timer_sanity_check();
     mon_sanity_check();
