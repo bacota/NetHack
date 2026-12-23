@@ -21,6 +21,20 @@ staticfn void do_positionbar(void);
 staticfn void regen_pw(int);
 staticfn void regen_hp(int);
 staticfn void interrupt_multi(const char *);
+staticfn void hero_loop_top(void);
+staticfn void level_new_turn(void);
+staticfn void hero_new_movement(void);
+staticfn void game_new_turn(void);
+staticfn void hero_new_time(void);
+staticfn void hero_timeouts(void);
+staticfn void hero_new_turn(void);
+staticfn void hero_new_turn_late(void);
+staticfn void level_move_terrain(void);
+staticfn void hero_count_helpless(void);
+staticfn void new_turn(void);
+staticfn void hero_took_time(void);
+staticfn void hero_input_phase(void);
+staticfn boolean monsters_phase(void);
 
 /*ARGSUSED*/
 void
@@ -183,11 +197,10 @@ static int mvl_abort_lev;
 static int mvl_wtcap = 0;
 static int mvl_change = 0;
 
-void
-moveloop_core(void)
+/* the start of each round of the loop, before the active hero acts */
+staticfn void
+hero_loop_top(void)
 {
-    boolean monscanmove = FALSE;
-
     gu.uasmon_top_of_moveloop = gu.uasmon_generation;
 
 #ifdef SAFERHANGUP
@@ -211,255 +224,323 @@ moveloop_core(void)
 
     if (svc.context.resume_wish)
         makewish(); /* clears resume_wish */
+}
 
-    if (svc.context.move) {
-        /* actual time passed */
-        u.umovement -= NORMAL_SPEED;
+/* a new turn for the level: its monsters get their movement */
+staticfn void
+level_new_turn(void)
+{
+    struct monst *mtmp;
 
-        do { /* hero can't move this turn loop */
-            encumber_msg();
+    mcalcdistress(); /* adjust monsters' trap, blind, etc */
 
-            svc.context.mon_moving = TRUE;
-            /* call terrain_effects during mon_moving phase */
-            if (gp.pending_terrain_effects) {
-                terrain_effects();
-                gp.pending_terrain_effects = no_terrain_effects;
-            }
-            do {
-                monscanmove = movemon();
-                if (u.umovement >= NORMAL_SPEED)
-                    break; /* it's now your turn */
-            } while (monscanmove);
-            svc.context.mon_moving = FALSE;
+    /* reallocate movement rations to monsters; don't need
+       to skip dead monsters here because they will have
+       been purged at end of their previous round of moving */
+    for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)
+        mtmp->movement += mcalcmove(mtmp, TRUE);
 
-            /* this needs to be after the monster movement loop in
-               case monster actions affected burden, e.g. rehumanize */
-            mvl_wtcap = near_capacity();
+    /* occasionally add another monster; since this takes
+       place after movement has been allotted, the new
+       monster effectively loses its first turn */
+    maybe_generate_rnd_mon();
+}
 
-            if (!monscanmove && u.umovement < NORMAL_SPEED) {
-                /* both hero and monsters are out of steam this round */
-                struct monst *mtmp;
+/* the active hero gets their movement for a new turn */
+staticfn void
+hero_new_movement(void)
+{
+    u_calc_moveamt(mvl_wtcap);
+    settrack();
+}
 
-                /* set up for a new turn */
-                gw.were_changes = 0L;
-                mcalcdistress(); /* adjust monsters' trap, blind, etc */
+/* a new turn for the game */
+staticfn void
+game_new_turn(void)
+{
+    svm.moves++;
+    /*
+     * Never allow 'moves' to grow big enough to wrap.
+     * We don't care what the maximum possible 'long int'
+     * is for the current configuration, we want a value
+     * that is the same for all viable configurations.
+     * When imposing the limit, use a mystic decimal value
+     * instead of a magic binary one such as 0x7fffffffL.
+     */
+    if (svm.moves >= 1000000000L) {
+        display_nhwindow(WIN_MESSAGE, TRUE);
+        urgent_pline("The dungeon capitulates.");
+        done(ESCAPED);
+    }
+}
 
-                /* reallocate movement rations to monsters; don't need
-                   to skip dead monsters here because they will have
-                   been purged at end of their previous round of moving */
-                for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)
-                    mtmp->movement += mcalcmove(mtmp, TRUE);
+/* the turn counter has changed */
+staticfn void
+hero_new_time(void)
+{
+    /* 'moves' is misnamed; it represents turns; hero_seq is
+       a value that is distinct every time the hero moves */
+    gh.hero_seq = svm.moves << 3;
 
-                /* occasionally add another monster; since this takes
-                   place after movement has been allotted, the new
-                   monster effectively loses its first turn */
-                maybe_generate_rnd_mon();
+    if (flags.time && !svc.context.run)
+        disp.time_botl = TRUE; /* 'moves' just changed */
+}
 
-                u_calc_moveamt(mvl_wtcap);
-                settrack();
+/* things that wear off or run out */
+staticfn void
+hero_timeouts(void)
+{
+    if (Glib)
+        glibr();
+    nh_timeout();
+}
 
-                svm.moves++;
-                /*
-                 * Never allow 'moves' to grow big enough to wrap.
-                 * We don't care what the maximum possible 'long int'
-                 * is for the current configuration, we want a value
-                 * that is the same for all viable configurations.
-                 * When imposing the limit, use a mystic decimal value
-                 * instead of a magic binary one such as 0x7fffffffL.
-                 */
-                if (svm.moves >= 1000000000L) {
-                    display_nhwindow(WIN_MESSAGE, TRUE);
-                    urgent_pline("The dungeon capitulates.");
-                    done(ESCAPED);
+/* the active hero recovers, and may be moved or changed by their own body */
+staticfn void
+hero_new_turn(void)
+{
+    if (u.ublesscnt)
+        u.ublesscnt--;
+
+    /* One possible result of prayer is healing.  Whether or
+     * not you get healed depends on your current hit points.
+     * If you are allowed to regenerate during the prayer,
+     * the end-of-prayer calculation messes up on this.
+     * Another possible result is rehumanization, which
+     * requires that encumbrance and movement rate be
+     * recalculated.
+     */
+    if (u.uinvulnerable) {
+        /* for the moment at least, you're in tiptop shape */
+        mvl_wtcap = UNENCUMBERED;
+    } else if (!Upolyd ? (u.uhp < u.uhpmax)
+               : (u.mh < u.mhmax
+                  || gy.youmonst.data->mlet == S_EEL)) {
+        /* maybe heal */
+        regen_hp(mvl_wtcap);
+    }
+
+    /* moving around while encumbered is hard work */
+    if (mvl_wtcap > MOD_ENCUMBER && u.umoved) {
+        if (!(mvl_wtcap < EXT_ENCUMBER ? svm.moves % 30
+              : svm.moves % 10)) {
+            overexert_hp();
+        }
+    }
+
+    regen_pw(mvl_wtcap);
+
+    if (!u.uinvulnerable) {
+        if (Teleportation && !rn2(85)) {
+            coordxy old_ux = u.ux, old_uy = u.uy;
+
+            tele();
+            if (u.ux != old_ux || u.uy != old_uy) {
+                if (!next_to_u()) {
+                    check_leash(old_ux, old_uy);
                 }
-                /* 'moves' is misnamed; it represents turns; hero_seq is
-                   a value that is distinct every time the hero moves */
-                gh.hero_seq = svm.moves << 3;
+                /* clear doagain keystrokes */
+                cmdq_clear(CQ_CANNED);
+                cmdq_clear(CQ_REPEAT);
+            }
+        }
+        /* delayed change may not be valid anymore */
+        if ((mvl_change == 1 && !Polymorph)
+            || (mvl_change == 2 && u.ulycn == NON_PM))
+            mvl_change = 0;
+        if (Polymorph && !rn2(100))
+            mvl_change = 1;
+        else if (ismnum(u.ulycn) && !Upolyd
+                 && !rn2(80 - (20 * night())))
+            mvl_change = 2;
+        if (mvl_change && !Unchanging) {
+            if (gm.multi >= 0) {
+                stop_occupation();
+                if (mvl_change == 1)
+                    polyself(POLY_NOFLAGS);
+                else
+                    you_were();
+                mvl_change = 0;
+            }
+        }
+    }
+
+    if (Searching && !svl.level.flags.noautosearch
+        && gm.multi >= 0)
+        (void) dosearch0(1);
+    if (Warning)
+        warnreveal();
+    if (gw.were_changes) {
+        /* update innate intrinsics (mainly Drain_resistance) */
+        set_uasmon();
+    }
+    mkot_trap_warn();
+}
+
+/* hunger and what else goes on around the active hero each turn */
+staticfn void
+hero_new_turn_late(void)
+{
+    gethungry();
+    age_spells();
+    exerchk();
+    invault();
+    if (u.uhave.amulet)
+        amulet();
+    if (!rn2(40 + (int) (ACURR(A_DEX) * 3)))
+        u_wipe_engr(rnd(3));
+    if (u.uevent.udemigod && !u.uinvulnerable) {
+        if (u.udg_cnt)
+            u.udg_cnt--;
+        if (!u.udg_cnt) {
+            intervene();
+            u.udg_cnt = rn1(200, 50);
+        }
+    }
+}
+
+/* the terrain of some levels moves; vision will be updated as it does */
+staticfn void
+level_move_terrain(void)
+{
+    /* XXX This should be recoded to use something like regions - a list of
+     * things that are active and need to be handled that is dynamically
+     * maintained and not a list of special cases. */
+    if (Is_waterlevel(&u.uz) || Is_airlevel(&u.uz))
+        movebubbles();
+    else if (svl.level.flags.fumaroles)
+        fumaroles();
+}
+
+/* a hero who can't move gets a turn closer to being able to */
+staticfn void
+hero_count_helpless(void)
+{
+    /* when immobile, count is in turns */
+    if (gm.multi < 0) {
+        runmode_delay_output();
+        if (++gm.multi == 0) { /* finished yet? */
+            unmul((char *) 0);
+            /* if unmul caused a level change, take it now */
+            if (u.utotype)
+                deferred_goto();
+        }
+    }
+}
+
+/* once per turn: both heroes and monsters are out of steam.  The order of
+   these steps decides the order of random numbers, so it mustn't change.
+   Steps for heroes are done for every hero on the level. */
+staticfn void
+new_turn(void)
+{
+    /* set up for a new turn */
+    gw.were_changes = 0L;
+    level_new_turn();
+    hero_new_movement();
+
+    game_new_turn();
+    hero_new_time();
 #ifdef NH_TESTSEED
-                testseed_turn();
+    testseed_turn();
 #endif
 
-                if (flags.time && !svc.context.run)
-                    disp.time_botl = TRUE; /* 'moves' just changed */
+    /********************************/
+    /* once-per-turn things go here */
+    /********************************/
 
-                /********************************/
-                /* once-per-turn things go here */
-                /********************************/
+    l_nhcore_call(NHCORE_MOVELOOP_TURN);
 
-                l_nhcore_call(NHCORE_MOVELOOP_TURN);
+    hero_timeouts();
+    run_regions();
+    hero_new_turn();
+    dosounds();
+    do_storms();
+    hero_new_turn_late();
+    level_move_terrain();
+    hero_count_helpless();
+}
 
-                if (Glib)
-                    glibr();
-                nh_timeout();
-                run_regions();
+/* the monsters on the level move until the hero can act again; returns
+   whether some monster can still move */
+staticfn boolean
+monsters_phase(void)
+{
+    boolean monscanmove;
 
-                if (u.ublesscnt)
-                    u.ublesscnt--;
+    encumber_msg();
 
-                /* One possible result of prayer is healing.  Whether or
-                 * not you get healed depends on your current hit points.
-                 * If you are allowed to regenerate during the prayer,
-                 * the end-of-prayer calculation messes up on this.
-                 * Another possible result is rehumanization, which
-                 * requires that encumbrance and movement rate be
-                 * recalculated.
-                 */
-                if (u.uinvulnerable) {
-                    /* for the moment at least, you're in tiptop shape */
-                    mvl_wtcap = UNENCUMBERED;
-                } else if (!Upolyd ? (u.uhp < u.uhpmax)
-                           : (u.mh < u.mhmax
-                              || gy.youmonst.data->mlet == S_EEL)) {
-                    /* maybe heal */
-                    regen_hp(mvl_wtcap);
-                }
+    svc.context.mon_moving = TRUE;
+    /* call terrain_effects during mon_moving phase */
+    if (gp.pending_terrain_effects) {
+        terrain_effects();
+        gp.pending_terrain_effects = no_terrain_effects;
+    }
+    do {
+        monscanmove = movemon();
+        if (u.umovement >= NORMAL_SPEED)
+            break; /* it's now your turn */
+    } while (monscanmove);
+    svc.context.mon_moving = FALSE;
 
-                /* moving around while encumbered is hard work */
-                if (mvl_wtcap > MOD_ENCUMBER && u.umoved) {
-                    if (!(mvl_wtcap < EXT_ENCUMBER ? svm.moves % 30
-                          : svm.moves % 10)) {
-                        overexert_hp();
-                    }
-                }
+    /* this needs to be after the monster movement loop in
+       case monster actions affected burden, e.g. rehumanize */
+    mvl_wtcap = near_capacity();
+    return monscanmove;
+}
 
-                regen_pw(mvl_wtcap);
+/* once-per-hero-took-time things go here */
+staticfn void
+hero_took_time(void)
+{
+    gh.hero_seq++; /* moves*8 + n for n == 1..7 */
 
-                if (!u.uinvulnerable) {
-                    if (Teleportation && !rn2(85)) {
-                        coordxy old_ux = u.ux, old_uy = u.uy;
-
-                        tele();
-                        if (u.ux != old_ux || u.uy != old_uy) {
-                            if (!next_to_u()) {
-                                check_leash(old_ux, old_uy);
-                            }
-                            /* clear doagain keystrokes */
-                            cmdq_clear(CQ_CANNED);
-                            cmdq_clear(CQ_REPEAT);
-                        }
-                    }
-                    /* delayed change may not be valid anymore */
-                    if ((mvl_change == 1 && !Polymorph)
-                        || (mvl_change == 2 && u.ulycn == NON_PM))
-                        mvl_change = 0;
-                    if (Polymorph && !rn2(100))
-                        mvl_change = 1;
-                    else if (ismnum(u.ulycn) && !Upolyd
-                             && !rn2(80 - (20 * night())))
-                        mvl_change = 2;
-                    if (mvl_change && !Unchanging) {
-                        if (gm.multi >= 0) {
-                            stop_occupation();
-                            if (mvl_change == 1)
-                                polyself(POLY_NOFLAGS);
-                            else
-                                you_were();
-                            mvl_change = 0;
-                        }
-                    }
-                }
-
-                if (Searching && !svl.level.flags.noautosearch
-                    && gm.multi >= 0)
-                    (void) dosearch0(1);
-                if (Warning)
-                    warnreveal();
-                if (gw.were_changes) {
-                    /* update innate intrinsics (mainly Drain_resistance) */
-                    set_uasmon();
-                }
-                mkot_trap_warn();
-                dosounds();
-                do_storms();
-                gethungry();
-                age_spells();
-                exerchk();
-                invault();
-                if (u.uhave.amulet)
-                    amulet();
-                if (!rn2(40 + (int) (ACURR(A_DEX) * 3)))
-                    u_wipe_engr(rnd(3));
-                if (u.uevent.udemigod && !u.uinvulnerable) {
-                    if (u.udg_cnt)
-                        u.udg_cnt--;
-                    if (!u.udg_cnt) {
-                        intervene();
-                        u.udg_cnt = rn1(200, 50);
-                    }
-                }
-/* XXX This should be recoded to use something like regions - a list of
- * things that are active and need to be handled that is dynamically
- * maintained and not a list of special cases. */
-                /* vision will be updated as bubbles move */
-                if (Is_waterlevel(&u.uz) || Is_airlevel(&u.uz))
-                    movebubbles();
-                else if (svl.level.flags.fumaroles)
-                    fumaroles();
-
-                /* when immobile, count is in turns */
-                if (gm.multi < 0) {
-                    runmode_delay_output();
-                    if (++gm.multi == 0) { /* finished yet? */
-                        unmul((char *) 0);
-                        /* if unmul caused a level change, take it now */
-                        if (u.utotype)
-                            deferred_goto();
-                    }
-                }
-            }
-        } while (u.umovement < NORMAL_SPEED); /* hero can't move */
-
-        /******************************************/
-        /* once-per-hero-took-time things go here */
-        /******************************************/
-
-        gh.hero_seq++; /* moves*8 + n for n == 1..7 */
-
-        /* although we checked for encumbrance above, we need to
-           check again for message purposes, as the weight of
-           inventory may have changed in, e.g., nh_timeout(); we do
-           need two checks here so that the player gets feedback
-           immediately if their own action encumbered them */
-        encumber_msg();
+    /* although we checked for encumbrance above, we need to
+       check again for message purposes, as the weight of
+       inventory may have changed in, e.g., nh_timeout(); we do
+       need two checks here so that the player gets feedback
+       immediately if their own action encumbered them */
+    encumber_msg();
 
 #ifdef STATUS_HILITES
-        if (iflags.hilite_delta)
-            status_eval_next_unhilite();
+    if (iflags.hilite_delta)
+        status_eval_next_unhilite();
 #endif
-        if (svm.moves >= svc.context.seer_turn) {
-            if ((u.uhave.amulet || Clairvoyant) && !In_endgame(&u.uz)
-                && !BClairvoyant)
-                do_vicinity_map((struct obj *) 0);
-            /* we maintain this counter even when clairvoyance isn't
-               taking place; on average, go again 30 turns from now */
-            svc.context.seer_turn = svm.moves + (long) rn1(31, 15); /*15..45*/
-            /* [it used to be that on every 15th turn, there was a 50%
-               chance of farsight, so it could happen as often as every
-               15 turns or theoretically never happen at all; but when
-               a fast hero got multiple moves on that 15th turn, it
-               could actually happen more than once on the same turn!] */
-        }
-        /* [fast hero who gets multiple moves per turn ends up sinking
-           multiple times per turn; is that what we really want?] */
-        if (u.utrap && u.utraptype == TT_LAVA)
-            sink_into_lava();
-        /* when/if hero escapes from lava, he can't just stay there */
-        else if (!u.umoved)
-            (void) pooleffects(FALSE);
+    if (svm.moves >= svc.context.seer_turn) {
+        if ((u.uhave.amulet || Clairvoyant) && !In_endgame(&u.uz)
+            && !BClairvoyant)
+            do_vicinity_map((struct obj *) 0);
+        /* we maintain this counter even when clairvoyance isn't
+           taking place; on average, go again 30 turns from now */
+        svc.context.seer_turn = svm.moves + (long) rn1(31, 15); /*15..45*/
+        /* [it used to be that on every 15th turn, there was a 50%
+           chance of farsight, so it could happen as often as every
+           15 turns or theoretically never happen at all; but when
+           a fast hero got multiple moves on that 15th turn, it
+           could actually happen more than once on the same turn!] */
+    }
+    /* [fast hero who gets multiple moves per turn ends up sinking
+       multiple times per turn; is that what we really want?] */
+    if (u.utrap && u.utraptype == TT_LAVA)
+        sink_into_lava();
+    /* when/if hero escapes from lava, he can't just stay there */
+    else if (!u.umoved)
+        (void) pooleffects(FALSE);
 
-        /* vision while buried or underwater is updated here */
-        if (Underwater)
-            under_water(0);
-        else if (u.uburied)
-            under_ground(0);
+    /* vision while buried or underwater is updated here */
+    if (Underwater)
+        under_water(0);
+    else if (u.uburied)
+        under_ground(0);
 
-        see_nearby_monsters();
-    } /* actual time passed */
+    see_nearby_monsters();
+}
 
-    /****************************************/
-    /* once-per-player-input things go here */
-    /****************************************/
-
+/* once-per-player-input things go here: the active hero carries out one
+   command, or one step of something that takes longer */
+staticfn void
+hero_input_phase(void)
+{
     clear_splitobjs();
 
     /* the Amulet of Yendor gives a wish when initially picked up */
@@ -581,6 +662,29 @@ moveloop_core(void)
         nhl_pcall_handle(gl.luacore, 1, 0, "moveloop_core", NHLpa_panic);
         lua_settop(gl.luacore, 0);
     }
+}
+
+void
+moveloop_core(void)
+{
+    boolean monscanmove;
+
+    hero_loop_top();
+
+    if (svc.context.move) {
+        /* actual time passed */
+        u.umovement -= NORMAL_SPEED;
+
+        do { /* hero can't move this turn loop */
+            monscanmove = monsters_phase();
+            if (!monscanmove && u.umovement < NORMAL_SPEED)
+                new_turn();
+        } while (u.umovement < NORMAL_SPEED); /* hero can't move */
+
+        hero_took_time();
+    } /* actual time passed */
+
+    hero_input_phase();
 }
 
 staticfn void
