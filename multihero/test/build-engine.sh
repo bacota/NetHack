@@ -47,7 +47,10 @@ log=$out/build.log
     # shellcheck disable=SC2086
     make -j"$(nproc)" $sanitize MYCFLAGS='-Dluai_makeseed\(\)=1u' all
     [ -f playground/perm ] || make $sanitize install
-    cp src/nethack dat/nhdat playground/
+    # by renaming, because the old ones may be in use by a running game
+    for f in src/nethack dat/nhdat; do
+        cp "$f" playground/new && mv playground/new "playground/${f##*/}"
+    done
 } > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
 
 # a stack trace from gdb takes seconds and isn't needed in tests

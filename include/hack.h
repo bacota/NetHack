@@ -40,6 +40,7 @@
 #include "winprocs.h"
 #include "vision.h"
 #include "you.h"
+#include "hero.h"
 
 #define TELL 1
 #define NOTELL 0

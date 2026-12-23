@@ -920,6 +920,11 @@ static boolean cache_avail[3] = { FALSE, FALSE, FALSE };
 static boolean cache_reslt[3] = { FALSE, FALSE, FALSE };
 static const char *cache_nomovemsg = NULL, *cache_multi_reason = NULL;
 
+/* what the hero's status line showed last */
+static boolean blstats_inited = FALSE; /* for init_blstats() */
+static int oldrndencode = 0;
+static nhsym oldgoldsym = 0;
+
 #define cond_cache_prepA() \
 do {                                                        \
     boolean clear_cache = FALSE, refresh_cache = FALSE;     \
@@ -1495,8 +1500,6 @@ eval_notify_windowport_field(
     boolean *valsetlist,
     int idx)
 {
-    static int oldrndencode = 0;
-    static nhsym oldgoldsym = 0;
     int pc, chg, color = NO_COLOR;
     unsigned anytype;
     boolean updated = FALSE, reset;
@@ -1758,10 +1761,9 @@ status_finish(void)
 staticfn void
 init_blstats(void)
 {
-    static boolean initalready = FALSE;
     int i, j;
 
-    if (initalready) {
+    if (blstats_inited) {
         impossible("init_blstats called more than once.");
         return;
     }
@@ -1784,7 +1786,7 @@ init_blstats(void)
 #endif
         }
     }
-    initalready = TRUE;
+    blstats_inited = TRUE;
 }
 
 /*
@@ -4589,5 +4591,20 @@ status_hilite_menu(void)
 }
 
 #endif /* STATUS_HILITES */
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+botl_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(condtests);
+    HERO_STATE(cond_idx);
+    HERO_STATE(cache_avail);
+    HERO_STATE(cache_reslt);
+    HERO_STATE(cache_nomovemsg);
+    HERO_STATE(cache_multi_reason);
+    HERO_STATE(blstats_inited);
+    HERO_STATE(oldrndencode);
+    HERO_STATE(oldgoldsym);
+}
 
 /*botl.c*/

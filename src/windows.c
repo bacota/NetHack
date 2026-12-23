@@ -1910,4 +1910,14 @@ getlin(const char *query, char *bufp)
     gb.bot_disabled = old_bot_disabled;
     program_state.in_getlin = 0;
 }
+/* state in this file that belongs to the hero; see hero.c */
+void
+windows_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(status_fieldnm);
+    HERO_STATE(status_fieldfmt);
+    HERO_STATE(status_vals);
+    HERO_STATE(status_activefields);
+}
+
 /*windows.c*/

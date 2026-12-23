@@ -1286,6 +1286,31 @@ extern boolean pmatchi(const char *, const char *) NONNULLPTRS;
 extern boolean pmatchz(const char *, const char *) NONNULLPTRS;
 */
 
+/* ### hero.c ### */
+
+extern void allmain_hero_state(hero_state_fn);
+extern void artifact_hero_state(hero_state_fn);
+extern void botl_hero_state(hero_state_fn);
+extern void cmd_hero_state(hero_state_fn);
+extern void display_hero_state(hero_state_fn);
+extern void do_hero_state(hero_state_fn);
+extern void do_wear_hero_state(hero_state_fn);
+extern void eat_hero_state(hero_state_fn);
+extern void hack_hero_state(hero_state_fn);
+extern void invent_hero_state(hero_state_fn);
+extern void options_hero_state(hero_state_fn);
+extern void teleport_hero_state(hero_state_fn);
+extern void track_hero_state(hero_state_fn);
+extern void uhitm_hero_state(hero_state_fn);
+extern void vision_hero_state(hero_state_fn);
+extern void windows_hero_state(hero_state_fn);
+extern void hero_state_init(void);
+extern void hero_switch(int);
+extern genericptr_t hero_state_ptr(int, genericptr_t) NONNULL;
+#ifdef NH_TESTSEED
+extern void hero_swap_test(void);
+#endif
+
 /* ### iactions.c ### */
 
 extern int itemactions(struct obj *otmp) NONNULLARG1;

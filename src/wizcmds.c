@@ -2092,14 +2092,13 @@ wiz_custom(void)
 void
 wizcustom_callback(winid win, int glyphnum, char *id)
 {
-    extern glyph_map glyphmap[MAX_GLYPH];
     glyph_map *cgm;
     int clr = NO_COLOR;
     char buf[BUFSZ], bufa[BUFSZ], bufb[BUFSZ], bufc[BUFSZ], bufu[BUFSZ];
     anything any;
 
     if (win && id) {
-        cgm = &glyphmap[glyphnum];
+        cgm = &hero_glyphmap[glyphnum];
         if (
 #ifdef ENHANCED_SYMBOLS
             cgm->u ||

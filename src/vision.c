@@ -2185,4 +2185,17 @@ howmonseen(struct monst *mon)
     return how_seen;
 }
 
+/* state in this file that belongs to the hero; see hero.c */
+void
+vision_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(could_see);
+    HERO_STATE(cs_rows0);
+    HERO_STATE(cs_rows1);
+    HERO_STATE(cs_rmin0);
+    HERO_STATE(cs_rmax0);
+    HERO_STATE(cs_rmin1);
+    HERO_STATE(cs_rmax1);
+}
+
 /*vision.c*/

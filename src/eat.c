@@ -82,6 +82,12 @@ static const struct victual_info zero_victual = { 0 };
    [reinitialized every time it's used so does not need to be placed
    in struct instance_globals g for potential bulk reinitialization] */
 static int getobj_else = 0;
+/* for maybe_cannibal() and newuhs() */
+static NEARDATA long ate_brains = 0L;
+static unsigned save_hs;
+static boolean saved_hs = FALSE;
+/* go.occtxt for eatfood() */
+static char meal_msgbuf[BUFSZ];
 
 /*
  * Decide whether a particular object can be eaten by the possibly
@@ -762,7 +768,6 @@ eat_brains(
 staticfn boolean
 maybe_cannibal(int pm, boolean allowmsg)
 {
-    static NEARDATA long ate_brains = 0L;
     struct permonst *fptr = &mons[pm]; /* food type */
 
     /* when poly'd into a mind flayer, multiple tentacle hits in one
@@ -2034,7 +2039,6 @@ staticfn void
 start_eating(struct obj *otmp, boolean already_partly_eaten)
 {
     const char *old_nomovemsg, *save_nomovemsg;
-    static char msgbuf[BUFSZ];
 
     debugpline2("start_eating: %s (victual = %s)",
                 /* note: fmt_ptr() returns a static buffer but supports
@@ -2081,8 +2085,8 @@ start_eating(struct obj *otmp, boolean already_partly_eaten)
         return;
     }
 
-    Sprintf(msgbuf, "eating %s", food_xname(otmp, TRUE));
-    set_occupation(eatfood, msgbuf, 0);
+    Sprintf(meal_msgbuf, "eating %s", food_xname(otmp, TRUE));
+    set_occupation(eatfood, meal_msgbuf, 0);
 }
 
 /* used by shrink_glob() timer routine */
@@ -3374,8 +3378,6 @@ void
 newuhs(boolean incr)
 {
     unsigned newhs;
-    static unsigned save_hs;
-    static boolean saved_hs = FALSE;
     int h = u.uhunger;
 
     newhs = (h > 1000)
@@ -3977,6 +3979,16 @@ Finish_digestion(void)
         gc.corpsenm_digested = NON_PM;
     }
     return 0;
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+eat_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(ate_brains);
+    HERO_STATE(save_hs);
+    HERO_STATE(saved_hs);
+    HERO_STATE(meal_msgbuf);
 }
 
 /*eat.c*/

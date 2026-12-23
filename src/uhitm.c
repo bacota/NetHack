@@ -4971,10 +4971,11 @@ end_engulf(void)
     }
 }
 
+static char digest_msgbuf[BUFSZ]; /* gn.nomovemsg for gulpum() */
+
 staticfn int
 gulpum(struct monst *mdef, struct attack *mattk)
 {
-    static char msgbuf[BUFSZ]; /* for gn.nomovemsg */
     int tmp;
     int dam = d((int) mattk->damn, (int) mattk->damd);
     boolean fatal_gulp,
@@ -5091,7 +5092,7 @@ gulpum(struct monst *mdef, struct attack *mattk)
                     } else {
                         tmp = 0;
                     }
-                    Sprintf(msgbuf, "You totally digest %s.", mon_nam(mdef));
+                    Sprintf(digest_msgbuf, "You totally digest %s.", mon_nam(mdef));
                     if (tmp != 0) {
                         /* setting afternmv = end_engulf is tempting,
                          * but will cause problems if the player is
@@ -5103,14 +5104,14 @@ gulpum(struct monst *mdef, struct attack *mattk)
                             tmp *= 2;
                         nomul(-tmp);
                         gm.multi_reason = "digesting something";
-                        gn.nomovemsg = msgbuf;
+                        gn.nomovemsg = digest_msgbuf;
                         /* possible intrinsic once totally digested */
                         gc.corpsenm_digested = monsndx(pd);
                         ga.afternmv = Finish_digestion;
                     } else
-                        pline1(msgbuf);
+                        pline1(digest_msgbuf);
                     if (pd == &mons[PM_GREEN_SLIME]) {
-                        Sprintf(msgbuf, "%s isn't sitting well with you.",
+                        Sprintf(digest_msgbuf, "%s isn't sitting well with you.",
                                 The(pmname(pd, Mgender(mdef))));
                         if (!Unchanging) {
                             make_slimed(5L, (char *) 0);
@@ -6459,6 +6460,13 @@ light_hits_gremlin(struct monst *mon, int dmg)
     } else if (cansee(mon->mx, mon->my) && !canspotmon(mon)) {
         map_invisible(mon->mx, mon->my);
     }
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+uhitm_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(digest_msgbuf);
 }
 
 /*uhitm.c*/

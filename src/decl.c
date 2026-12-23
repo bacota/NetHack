@@ -350,9 +350,12 @@ static const struct instance_globals_f g_init_f = {
     TRUE, /* havestate*/
 };
 
+/* the first hero's gg.gbuf */
+static gbuf_entry first_gbuf[ROWNO][COLNO];
+
 static const struct instance_globals_g g_init_g = {
     /* display.c */
-    { { { 0 } } }, /* gbuf */
+    first_gbuf, /* gbuf */
     UNDEFINED_VALUES, /* gbuf_start */
     UNDEFINED_VALUES, /* gbug_stop */
 
@@ -401,6 +404,9 @@ static const struct instance_globals_h g_init_h = {
     /* mhitu.c */
     0U, /* hitmsg_mid */
     NULL, /* hitmsg_prev */
+    /* hero.c */
+    1, /* nheroes */
+    0, /* active_hero */
     /* save.c */
     TRUE, /* havestate*/
 };

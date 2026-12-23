@@ -110,6 +110,7 @@ static boolean give_opt_msg = TRUE;
 enum { MAX_ROLEOPT = 4 };  /* 4: role,race,gend,algn */
 static boolean opt_set_in_config[OPTCOUNT];
 static char *roleoptvals[MAX_ROLEOPT][num_opt_phases];
+static boolean options_array_inited_already = FALSE;
 
 static NEARDATA const char *OptS_type[OptS_Advanced+1] = {
     "General", "Behavior", "Map", "Status", "Advanced"
@@ -7443,7 +7444,6 @@ void
 allopt_array_init(void)
 {
     int i;
-    static boolean options_array_inited_already = FALSE;
 
     if (!options_array_inited_already) {
         memcpy(allopt, allopt_init, sizeof(allopt));
@@ -10316,5 +10316,16 @@ disregard_this_option(enum opt optidx)
 #undef COMPLAIN_ABOUT_PRAYCONFIRM
 #undef PREV_MSGS
 #undef PILE_LIMIT_DFLT
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+options_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(allopt);
+    HERO_STATE(opt_set_in_config);
+    HERO_STATE(roleoptvals);
+    HERO_STATE(wcolors_opt);
+    HERO_STATE(options_array_inited_already);
+}
 
 /*options.c*/

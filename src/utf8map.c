@@ -12,7 +12,6 @@
 extern const struct symparse loadsyms[];
 extern struct enum_dump monsdump[];
 extern struct enum_dump objdump[];
-extern glyph_map glyphmap[MAX_GLYPH];
 extern const char *const known_handling[];        /* symbols.c */
 
 /* hexdd[] is defined in decl.c */
@@ -65,14 +64,14 @@ free_all_glyphmap_u(void)
     int x, y;
 
     for (glyph = 0; glyph < MAX_GLYPH; ++glyph) {
-        if (glyphmap[glyph].u) {
-            if (glyphmap[glyph].u->utf8str) {
-                free(glyphmap[glyph].u->utf8str);
-                glyphmap[glyph].u->utf8str = 0;
+        if (hero_glyphmap[glyph].u) {
+            if (hero_glyphmap[glyph].u->utf8str) {
+                free(hero_glyphmap[glyph].u->utf8str);
+                hero_glyphmap[glyph].u->utf8str = 0;
             }
-            glyphmap[glyph].u->utf32ch= 0;
-            free(glyphmap[glyph].u);
-            glyphmap[glyph].u = 0;
+            hero_glyphmap[glyph].u->utf32ch= 0;
+            free(hero_glyphmap[glyph].u);
+            hero_glyphmap[glyph].u = 0;
         }
 #if defined(TTY_GRAPHICS) && defined(TTY_PERM_INVENT)
         if (WINDOWPORT(tty))

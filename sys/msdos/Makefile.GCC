@@ -282,7 +282,7 @@ VOBJ05 = $(O)do_wear.o  $(O)dog.o      $(O)dogmove.o  $(O)dokick.o   $(O)dothrow
 VOBJ06 = $(O)drawing.o  $(O)dungeon.o  $(O)earlyarg.o $(O)eat.o      $(O)end.o
 VOBJ07 = $(O)engrave.o  $(O)exper.o    $(O)explode.o  $(O)extralev.o $(O)files.o
 VOBJ08 = $(O)fountain.o $(O)getpos.o   $(O)glyphs.o   $(O)getline.o  $(O)hack.o
-VOBJ09 = $(O)hacklib.o  $(O)iactions.o $(O)insight.o  $(O)invent.o   $(O)isaac64.o
+VOBJ09 = $(O)hacklib.o  $(O)hero.o $(O)iactions.o $(O)insight.o  $(O)invent.o   $(O)isaac64.o
 VOBJ10 = $(O)lock.o     $(O)mail.o     $(O)main.o     $(O)makemon.o  $(O)mcastu.o
 VOBJ11 = $(O)mdlib.o    $(O)mhitm.o    $(O)mhitu.o    $(O)minion.o   $(O)mkmap.o
 VOBJ12 = $(O)mklev.o    $(O)mkmaze.o   $(O)mkobj.o    $(O)mkroom.o   $(O)mon.o
@@ -1404,6 +1404,7 @@ $(TARGETPFX)files.o: files.c $(HACK_H) ../include/dlb.h ../include/wintty.h \
 $(TARGETPFX)fountain.o: fountain.c $(HACK_H)
 $(TARGETPFX)hack.o: hack.c $(HACK_H)
 $(TARGETPFX)hacklib.o: hacklib.c $(HACK_H)
+$(TARGETPFX)hero.o: hero.c $(HACK_H)
 $(TARGETPFX)iactions.o: iactions.c $(HACK_H)
 $(TARGETPFX)insight.o: insight.c $(HACK_H)
 $(TARGETPFX)invent.o: invent.c $(HACK_H)

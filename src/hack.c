@@ -3311,15 +3311,16 @@ pooleffects(
     return FALSE;
 }
 
+/* for spoteffects(), about the hero */
+static int inspoteffects = 0;
+static coord spotloc;
+static int spotterrain;
+static struct trap *spottrap = (struct trap *) 0;
+static unsigned spottraptyp = NO_TRAP;
+
 void
 spoteffects(boolean pick)
 {
-    static int inspoteffects = 0;
-    static coord spotloc;
-    static int spotterrain;
-    static struct trap *spottrap = (struct trap *) 0;
-    static unsigned spottraptyp = NO_TRAP;
-
     struct monst *mtmp;
     struct trap *trap = t_at(u.ux, u.uy);
     int trapflag = iflags.failing_untrap ? FAILEDUNTRAP : 0;
@@ -4599,5 +4600,16 @@ rounddiv(long x, int y)
     return divsgn * r;
 }
 
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+hack_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(inspoteffects);
+    HERO_STATE(spotloc);
+    HERO_STATE(spotterrain);
+    HERO_STATE(spottrap);
+    HERO_STATE(spottraptyp);
+}
 
 /*hack.c*/

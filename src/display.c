@@ -1170,11 +1170,20 @@ static struct tmp_glyph {
     int glyph; /* glyph to use when printing */
     struct tmp_glyph *prev;
 } tgfirst;
+static struct tmp_glyph *tglyph = (struct tmp_glyph *) 0;
+
+/* where the hero was when swallowed(), under_water() and under_ground()
+   drew the screen last */
+static coordxy swal_lastx, swal_lasty;
+static coordxy uwater_lastx, uwater_lasty;
+static boolean uwater_dela, uground_dela;
+/* for flush_screen() */
+static int flushing = 0;
+static int delay_flushing = 0;
 
 void
 tmp_at(coordxy x, coordxy y)
 {
-    static struct tmp_glyph *tglyph = (struct tmp_glyph *) 0;
     struct tmp_glyph *tmp;
     boolean suppress_show = FALSE;
 
@@ -1372,7 +1381,6 @@ flash_glyph_at(coordxy x, coordxy y, int tg, int rpt)
 void
 swallowed(int first)
 {
-    static coordxy lastx, lasty; /* last swallowed position */
     int swallower, left_ok, rght_ok;
 
     if (first) {
@@ -1382,8 +1390,8 @@ swallowed(int first)
         coordxy x, y;
 
         /* Clear old location */
-        for (y = lasty - 1; y <= lasty + 1; y++)
-            for (x = lastx - 1; x <= lastx + 1; x++)
+        for (y = swal_lasty - 1; y <= swal_lasty + 1; y++)
+            for (x = swal_lastx - 1; x <= swal_lastx + 1; x++)
                 if (isok(x, y))
                     show_glyph(x, y, GLYPH_UNEXPLORED);
     }
@@ -1422,8 +1430,8 @@ swallowed(int first)
     }
 
     /* Update the swallowed position. */
-    lastx = u.ux;
-    lasty = u.uy;
+    swal_lastx = u.ux;
+    swal_lasty = u.uy;
 }
 
 /*
@@ -1435,8 +1443,6 @@ swallowed(int first)
 void
 under_water(int mode)
 {
-    static coordxy lastx, lasty;
-    static boolean dela;
     coordxy x, y;
 
     /* swallowing has a higher precedence than under water */
@@ -1444,19 +1450,19 @@ under_water(int mode)
         return;
 
     /* full update */
-    if (mode == 1 || dela) {
+    if (mode == 1 || uwater_dela) {
         cls();
-        dela = FALSE;
+        uwater_dela = FALSE;
 
     /* delayed full update */
     } else if (mode == 2) {
-        dela = TRUE;
+        uwater_dela = TRUE;
         return;
 
     /* limited update */
     } else {
-        for (y = lasty - 1; y <= lasty + 1; y++)
-            for (x = lastx - 1; x <= lastx + 1; x++)
+        for (y = uwater_lasty - 1; y <= uwater_lasty + 1; y++)
+            for (x = uwater_lastx - 1; x <= uwater_lastx + 1; x++)
                 if (isok(x, y))
                     show_glyph(x, y, GLYPH_UNEXPLORED);
     }
@@ -1473,8 +1479,8 @@ under_water(int mode)
                 else
                     newsym(x, y);
             }
-    lastx = u.ux;
-    lasty = u.uy;
+    uwater_lastx = u.ux;
+    uwater_lasty = u.uy;
 }
 
 /*
@@ -1485,20 +1491,18 @@ under_water(int mode)
 void
 under_ground(int mode)
 {
-    static boolean dela;
-
     /* swallowing has a higher precedence than under ground */
     if (u.uswallow)
         return;
 
     /* full update */
-    if (mode == 1 || dela) {
+    if (mode == 1 || uground_dela) {
         cls();
-        dela = FALSE;
+        uground_dela = FALSE;
 
     /* delayed full update */
     } else if (mode == 2) {
-        dela = TRUE;
+        uground_dela = TRUE;
         return;
 
     /* limited update */
@@ -1720,6 +1724,9 @@ glyph_map glyphmap[MAX_GLYPH] = {
     }
 };
 #endif
+
+/* the active hero's glyph map; the first hero uses glyphmap[] itself */
+glyph_map *hero_glyphmap = glyphmap;
 
 /*
  * Put the cursor on the hero.  Flush all accumulated glyphs before doing it.
@@ -2251,8 +2258,6 @@ flush_screen(int cursor_on_u)
     /* Prevent infinite loops on errors:
      *      flush_screen->print_glyph->impossible->pline->flush_screen
      */
-    static int flushing = 0;
-    static int delay_flushing = 0;
     coordxy x, y;
     glyph_info bkglyphinfo = nul_glyphinfo;
     int bkglyph;
@@ -2656,7 +2661,7 @@ map_glyphinfo(
                  mimicking an object (after eating mimic corpse or
                  if polyd into mimic) or furniture (only if polyd) */
               && glyph_is_monster(glyph));
-    gmap = &glyphmap[glyph];
+    gmap = &hero_glyphmap[glyph];
 
     glyphinfo->gm = *gmap; /* glyphflags, sym.symidx, sym.color, tileidx */
     /*
@@ -2812,7 +2817,7 @@ reset_glyphmap(enum glyphmap_change_triggers trigger)
     }
 
     for (glyph = 0; glyph < MAX_GLYPH; ++glyph) {
-        glyph_map *gmap = &glyphmap[glyph];
+        glyph_map *gmap = &hero_glyphmap[glyph];
 
         gmap->glyphflags = 0U;
         /*
@@ -3868,5 +3873,22 @@ fn_cmap_to_glyph(int cmap)
 #endif
 #undef only
 #undef set_corner
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+display_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(hero_glyphmap);
+    HERO_STATE(tgfirst);
+    HERO_STATE(tglyph);
+    HERO_STATE(swal_lastx);
+    HERO_STATE(swal_lasty);
+    HERO_STATE(uwater_lastx);
+    HERO_STATE(uwater_lasty);
+    HERO_STATE(uwater_dela);
+    HERO_STATE(uground_dela);
+    HERO_STATE(flushing);
+    HERO_STATE(delay_flushing);
+}
 
 /*display.c*/

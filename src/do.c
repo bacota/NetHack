@@ -2405,15 +2405,15 @@ wipeoff(void)
     return 1; /* still busy */
 }
 
+static NEARDATA char wipe_msgbuf[39]; /* go.occtxt for wipeoff() */
+
 /* the #wipe command - wipe off your face */
 int
 dowipe(void)
 {
     if (u.ucreamed) {
-        static NEARDATA char buf[39];
-
-        Sprintf(buf, "wiping off your %s", body_part(FACE));
-        set_occupation(wipeoff, buf, 0);
+        Sprintf(wipe_msgbuf, "wiping off your %s", body_part(FACE));
+        set_occupation(wipeoff, wipe_msgbuf, 0);
         /* Not totally correct; what if they change back after now
          * but before they're finished wiping?
          */
@@ -2503,6 +2503,13 @@ heal_legs(
         if (how == 0)
             encumber_msg();
     }
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+do_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(wipe_msgbuf);
 }
 
 /*do.c*/

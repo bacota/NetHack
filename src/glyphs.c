@@ -5,7 +5,6 @@
 #include "hack.h"
 
 extern const struct symparse loadsyms[];
-extern glyph_map glyphmap[MAX_GLYPH];
 extern struct enum_dump monsdump[];
 extern struct enum_dump objdump[];
 
@@ -736,7 +735,7 @@ apply_customizations(
 #ifdef ENHANCED_SYMBOLS
                 if (iflags.customsymbols && do_symbols) {
                     if (sc->custtype == custom_ureps) {
-                        gmap = &glyphmap[details->content.urep.glyphidx];
+                        gmap = &hero_glyphmap[details->content.urep.glyphidx];
                         if (gs.symset[which_set].handling == H_UTF8)
                             (void) set_map_u(gmap,
                                              details->content.urep.u.utf32ch,
@@ -746,7 +745,7 @@ apply_customizations(
 #endif  /* ENHANCED_SYMBOLS */
                 if (iflags.customcolors && do_colors) {
                     if (sc->custtype == custom_nhcolor) {
-                        gmap = &glyphmap[details->content.ccolor.glyphidx];
+                        gmap = &hero_glyphmap[details->content.ccolor.glyphidx];
                         (void) set_map_customcolor(gmap,
                                              details->content.ccolor.nhcolor);
                     }
@@ -779,7 +778,7 @@ shuffle_customizations(void)
     int j;
 
     for (j = 0; j < SIZE(offsets); j++) {
-        glyph_map *obj_glyphs = glyphmap + offsets[j];
+        glyph_map *obj_glyphs = hero_glyphmap + offsets[j];
         int i;
         struct unicode_representation *tmp_u[NUM_OBJECTS];
         int duplicate[NUM_OBJECTS];
@@ -834,7 +833,7 @@ shuffle_customizations(void)
     int j;
 
     for (j = 0; j < SIZE(offsets); j++) {
-        glyph_map *obj_glyphs = glyphmap + offsets[j];
+        glyph_map *obj_glyphs = hero_glyphmap + offsets[j];
         int i;
 #ifdef ENHANCED_SYMBOLS
         struct unicode_representation *tmp_u[NUM_OBJECTS];
@@ -1128,9 +1127,9 @@ clear_all_glyphmap_colors(void)
     int glyph;
 
     for (glyph = 0; glyph < MAX_GLYPH; ++glyph) {
-        if (glyphmap[glyph].customcolor)
-            glyphmap[glyph].customcolor = 0;
-        glyphmap[glyph].color256idx = 0;
+        if (hero_glyphmap[glyph].customcolor)
+            hero_glyphmap[glyph].customcolor = 0;
+        hero_glyphmap[glyph].color256idx = 0;
     }
 }
 
@@ -1241,7 +1240,7 @@ to_unicode_callback(int glyph UNUSED, struct find_struct *findwhat)
 {
     int uval;
 #ifdef NO_PARSING_SYMSET
-    glyph_map *gm = &glyphmap[glyph];
+    glyph_map *gm = &hero_glyphmap[glyph];
 #endif
     uint8 utf8str[6];
 

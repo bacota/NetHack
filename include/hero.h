@@ -1,0 +1,28 @@
+/* NetHack 5.0 hero.h */
+/* NetHack may be freely redistributed.  See license for details. */
+
+#ifndef HERO_H
+#define HERO_H
+
+/*
+ * Several heroes in one game; see DEVEL/multihero-plan.md and hero.c.
+ *
+ * 'u', 'gy.youmonst', 'gi.invent' and everything else that describes "the"
+ * hero always belong to the active hero.  The others are parked.
+ */
+
+#ifndef MAXHEROES
+#define MAXHEROES 6
+#endif
+
+/* called for each variable that belongs to the hero */
+typedef void (*hero_state_fn)(genericptr_t, size_t);
+
+/* for the xxx_hero_state(fn) functions, which name such variables */
+#define HERO_STATE(var) (*fn)((genericptr_t) &(var), sizeof (var))
+
+/* a variable of some hero, active or parked: HERO(i, struct you, u).uhp */
+#define HERO(i, type, var) \
+    (*(type *) hero_state_ptr(i, (genericptr_t) &(var)))
+
+#endif /* HERO_H */

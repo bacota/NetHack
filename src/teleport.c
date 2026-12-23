@@ -1494,13 +1494,14 @@ domagicportal(struct trap *ttmp)
     schedule_goto(&target_level, totype, stunmsg, (char *) 0);
 }
 
+static boolean in_tele_trap = FALSE; /* for tele_trap() */
+
 void
 tele_trap(struct trap *trap)
 {
     /* a fixed-destination teleport trap could theoretically place hero onto a
      * second teleport trap; prevent the recursive call from spoteffects() from
      * triggering the trap at the destination */
-    static boolean in_tele_trap = FALSE;
     if (in_tele_trap)
         return;
 
@@ -2295,6 +2296,13 @@ u_teleport_mon(
             return FALSE;
     }
     return TRUE;
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+teleport_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(in_tele_trap);
 }
 
 /*teleport.c*/

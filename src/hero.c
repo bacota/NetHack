@@ -1,0 +1,713 @@
+/* NetHack 5.0 hero.c */
+/* NetHack may be freely redistributed.  See license for details. */
+
+#include "hack.h"
+
+/*
+ * Several heroes in one game.
+ *
+ * Nearly all of the game takes it for granted that there is one hero, whose
+ * state is in 'u' and in some hundred other variables.  That stays true: they
+ * hold the state of the active hero.  The other heroes are parked, which
+ * means that their values of the same variables are kept in memory
+ * allocated here.  hero_switch() exchanges one hero for another.
+ *
+ * So every variable in the program belongs to one of these classes:
+ *
+ *  hero     Exchanged by hero_switch().  Listed in core_hero_state(), below,
+ *           if the variable is global, or in the xxx_hero_state() function
+ *           at the end of xxx.c if it is local to that file.  Variables that
+ *           mix hero and game data are exchanged too, and the game's part
+ *           is then carried over (see game_part_save()).  Some arrays hold
+ *           both kinds in each element; for those only the hero's fields are
+ *           exchanged (see struct type_knowledge).
+ *  level    About the level in memory: svl.level except for what the hero
+ *           remembers of it (see struct level_memory), and all else that
+ *           savelev() writes; also viz_clear, left_ptrs and right_ptrs in
+ *           vision.c, which are derived from it.
+ *  game     One for all heroes.
+ *  scratch  Only has a meaning while some function is running, and heroes
+ *           aren't exchanged in the middle of that function.
+ *
+ * Variables in the structures of decl.h that are not mentioned below:
+ *
+ *  ga  game:    animal_list*, amulets, active_soundlib, havestate
+ *      scratch: already_found_flag, at_ladder, abort_looting, auto_credit,
+ *               acid_ctx, A_first_hint, A_second_hint
+ *  gb  level:   billobjs, bughack
+ *      game:    bones
+ *      scratch: bhitpos, buzzer, bucx_filter
+ *  gc  game:    chosen_windowtype, catmore, crash_*, cmdline_*,
+ *               config_section_*, chosen_symset_*, chosen_soundlib,
+ *               converted_savefile_loaded
+ *      scratch: current_wand, current_container, class_filter, cvt_buf,
+ *               coder, corpsenm_digested
+ *  gd  level:   doorindex
+ *      game:    deferred_showpaths*, disable_glyphname_hash_indices_prefill
+ *      scratch: did_dig_msg, disintegested, distantname, decor_*_override
+ *  ge  level:   ebubbles
+ *      game:    early_raw_messages
+ *  gf  level:   ftrap
+ *      game:    fqn_prefix, ffruit, false_rumor_*
+ *      scratch: far_noise
+ *  gg  game:    gamelog, gems, gmst_* (only for the tutorial)
+ *      scratch: gloc_*, gtyp, gx, gy, gate_str, gas_cloud_*
+ *  gh  game:    hname, hackdir
+ *  gi  game:    id_map
+ *      scratch: in_mklev, in_steed_dismounting, initial_don, invbuf*,
+ *               itermonarr, in_mk_themerooms
+ *  gj  scratch: jumping_is_magic
+ *  gk  scratch: kickedobj, known
+ *  gl  level:   light_base, lregions, lev_message
+ *      game:    locknum, lockptr, lock, luathemes, lua*, loglua,
+ *               lusername*, levels
+ *      scratch: last_hider, looseball, loosechain, launchplace
+ *  gm  game:    migrating_objs, migrating_mons, mrank_sz
+ *      level:   max_regions, min_r*, max_r*, made_branch
+ *      scratch: m_shot, mrg_to_wielded, mydogs, maploc, mswallower,
+ *               mhitu_dieroll, mkcorpstat_norevive, mesg_given, mtarget,
+ *               marcher, m_using, m, mentioned_water
+ *  gn  level:   nsubroom
+ *      game:    nesting, no_sound_notified, no_terms, n_ids_mapped
+ *      scratch: nowhere, noisetime, new_locations, n_loc_filled, notonhead,
+ *               nambuf, num_lregions, nocreate
+ *  go  game:    objs_deleted, oclass_prob_totals, oldfruit, oracle_flg
+ *      scratch: occupants, otg_*, only, override_confirmation, obj_zapped
+ *  gp  scratch: polearm_range_*, pline_flags, propellor, picked_filter,
+ *               potion_*, poly_zapped, puzzling_*,
+ *               perm_invent_toggling_direction
+ *  gr  level:   r, regions
+ *      game:    rip
+ *      scratch: ransacked, role_pa, role_post_attribs, rfilter, repo
+ *  gs  level:   stairs, smeq, subrooms
+ *      game:    symset_list, symset_count, SAVEF, SAVEP, save_dlevel, seethru,
+ *               stored_4bit_*
+ *      scratch: spec_dbon_applies, stoned, symset_which_set, sortlootmode,
+ *               skipdrin, somebody_can_move, save_menucolors,
+ *               save_colorings, simple_options_help, sellobj_first,
+ *               shop_filter, sex_change_ok, sell_response, sell_how
+ *  gt  game:    timer_base, true_rumor_*
+ *      scratch: tbx, tby, thrownobj, tmp_anything, travelmap, this_type,
+ *               this_title, trapx, trapy, themeroom_failed, twohits,
+ *               tallied_wish
+ *  gu  game:    uplift_needed_rev0_to_rev1
+ *  gv  scratch: valuables, vis, vamp_rise_msg, val_for_n_or_more,
+ *               valid_menu_classes, voice
+ *      level:   vault_x, vault_y
+ *  gw  level:   wportal
+ *      game:    warnsyms, wizkit
+ *      scratch: warn_obj_cnt, wc, whitelist_shk
+ *  gx  game:    x_maze_max
+ *      scratch: xnamep, xstart, xsize
+ *  gy  game:    y_maze_max
+ *      scratch: you_buf, you_buf_siz, ystart, ysize
+ *  gz  scratch: zombify, zap_oseen
+ *  sv? level:   updest, dndest, doors*, rooms, nroom, n_regions, inv_pos,
+ *               exclusion_zones, bbubbles, xmin, xmax, ymin, ymax, omoves
+ *      game:    branches, bases, dungeons (but see dunlev_ureached below),
+ *               dungeon_topology, hackpid, level_info, moves, mvitals,
+ *               n_dgns, nhuuid, oracle_*, pl_fruit, quest_status,
+ *               sp_levchn, tune, timer_id, wreserve, wtreserved
+ *
+ * and variables in other files, unless they are constant or a buffer for the
+ * result of a function:
+ *
+ *  game     artiexist (artifact.c), branch_id (dungeon.c),
+ *           Schroedingers_cat (end.c), mclass_maxf, mongen_order (makemon.c),
+ *           mons (monst.c), objects (but see struct type_knowledge),
+ *           use_pline_handler (pline.c), questlua (questpgr.c),
+ *           wish_history, wish_history_idx (zap.c), glyphnag,
+ *           glyphname_hash_indices_* (glyphs.c), extcmdlist (cmd.c; the
+ *           "autocomplete" setting changes it), glyphmap (display.c; it is
+ *           the first hero's, see hero_glyphmap), obj_descr (objects.c),
+ *           soundprocs, sounddir (sounds.c), everything in files.c,
+ *           cfgfiles.c, nhlua.c, rnd.c, rumors.c, symbols.c and topten.c
+ *  level    head_engr (engrave.c), wheads, wtails, wgrowtime (worm.c),
+ *           hero_bubble, up (mkmaze.c), mktrap_err (mklev.c),
+ *           lev, oldmoves (makemon.c), viz_clear_rows (vision.c)
+ *  scratch  touch_blasted, nesting (artifact.c), bcrestriction (ball.c),
+ *           status_hilite_str (botl.c), in_cls (display.c),
+ *           Narmorpieces, Naccessories (do_wear.c), failed_arrivals (dog.c),
+ *           getobj_else (eat.c), weightlist (hack.c), itermonarr (mon.c),
+ *           mon_currwep (mhitu.c), in_pline (pline.c),
+ *           drink_ok_extra (potion.c), turn_undead_* (pray.c),
+ *           gremlins (read.c), credit_snap (shk.c), rect (rect.c),
+ *           recursive_mine (trap.c), everything in sp_lev.c,
+ *           initblstats, status_hilite_str_id (botl.c), last_c (cmd.c),
+ *           dummytrap (detect.c), dummy (dogmove.c), aborting (end.c),
+ *           getpos_* (getpos.c), to_custom_symbol_find (glyphs.c),
+ *           safeq_xprn_ctx (invent.c), itermonsiz (mon.c), obufidx,
+ *           xname_full, doname_full (objnam.c), bufidx (do_name.c),
+ *           duplicate, using_alias, give_opt_msg,
+ *           options_set_window_colors_flag (options.c),
+ *           vmc_count (pickup.c), n_rects, rect_cnt (rect.c),
+ *           selection_flood_check_func (selvar.c), save_tport (spell.c),
+ *           start_col, start_row, step, varg, vis_func (vision.c),
+ *           dumplog_*, previnterface_exit_nhwindows, winchoices (windows.c)
+ *
+ * A few that only space out messages stay with the game although they are
+ * about the hero: msgmv (mon.c), do_not_annoy (mthrowu.c), pickmovetime
+ * (shk.c), clockwise (uhitm.c).
+ */
+
+/* what a hero knows about a type of object */
+struct type_knowledge {
+    char *oc_uname;
+    unsigned long oc_sell_minseen, oc_sell_maxseen;
+    unsigned long oc_buy_minseen, oc_buy_maxseen;
+    Bitfield(oc_name_known, 1);
+    Bitfield(oc_encountered, 1);
+};
+
+/* what a hero remembers of a level */
+struct level_memory {
+    struct level_memory *next;
+    int ledger;
+    int glyph[COLNO][ROWNO];
+    uchar seenv[COLNO][ROWNO];
+    uchar waslit[COLNO][ROWNO];
+    schar lastseentyp[COLNO][ROWNO];
+};
+
+struct hero {
+    char *state;            /* all parked variables, one after the other */
+    struct type_knowledge *types; /* [NUM_OBJECTS] */
+    xint16 dunlev_ureached[MAXDUNGEON];
+    struct level_memory *memory;
+};
+
+/* the game's part of variables that hero_switch() exchanges */
+struct game_part {
+    struct flag flags;
+    struct instance_flags iflags;
+    struct context_info context;
+};
+
+staticfn void core_hero_state(hero_state_fn);
+staticfn void all_hero_state(hero_state_fn);
+staticfn void state_add_size(genericptr_t, size_t);
+staticfn void state_copy_out(genericptr_t, size_t);
+staticfn void state_copy_in(genericptr_t, size_t);
+staticfn void state_find(genericptr_t, size_t);
+staticfn void game_part_save(struct game_part *);
+staticfn void game_part_restore(const struct game_part *);
+staticfn struct level_memory *find_level_memory(struct hero *, int, boolean);
+staticfn void hero_park(struct hero *);
+staticfn void hero_unpark(struct hero *);
+#ifdef NH_TESTSEED
+staticfn void state_spoil(genericptr_t, size_t);
+#endif
+
+static struct hero heroes[MAXHEROES];
+
+/* every copied variable starts at a multiple of this */
+#define STATE_ALIGN 16
+#define state_space(size) \
+    (((size) + (STATE_ALIGN - 1)) & ~(size_t) (STATE_ALIGN - 1))
+
+/* for the functions that are passed to all_hero_state() */
+static size_t state_size;      /* of all variables together */
+static char *state_pos;        /* next one in a parked copy */
+static genericptr_t state_wanted; /* for state_find() */
+
+/* the hero's variables in decl.c and those without a file of their own */
+staticfn void
+core_hero_state(hero_state_fn fn)
+{
+    /* the hero */
+    HERO_STATE(u);
+    HERO_STATE(gy.youmonst);
+    HERO_STATE(ubirthday);
+    HERO_STATE(gu.urole);
+    HERO_STATE(gu.urace);
+    HERO_STATE(gu.unweapon);
+    HERO_STATE(gu.uasmon_generation);
+    HERO_STATE(gu.uasmon_top_of_moveloop);
+    HERO_STATE(gu.uz_save);
+    HERO_STATE(svp.plname);
+    HERO_STATE(svp.pl_character);
+    HERO_STATE(gp.plnamelen);
+    HERO_STATE(gp.pl_race);
+    HERO_STATE(gc.catname);
+    HERO_STATE(gd.dogname);
+    HERO_STATE(gh.horsename);
+    HERO_STATE(gp.petname_used);
+    HERO_STATE(gp.preferred_pet);
+
+    /* inventory */
+    HERO_STATE(gi.invent);
+    HERO_STATE(uarm);
+    HERO_STATE(uarmc);
+    HERO_STATE(uarmh);
+    HERO_STATE(uarms);
+    HERO_STATE(uarmg);
+    HERO_STATE(uarmf);
+    HERO_STATE(uarmu);
+    HERO_STATE(uskin);
+    HERO_STATE(uamul);
+    HERO_STATE(uleft);
+    HERO_STATE(uright);
+    HERO_STATE(ublindf);
+    HERO_STATE(uwep);
+    HERO_STATE(uswapwep);
+    HERO_STATE(uquiver);
+    HERO_STATE(uball);
+    HERO_STATE(uchain);
+    HERO_STATE(gl.lastinvnr);
+    HERO_STATE(gl.loot_reset_justpicked);
+
+    /* current activity */
+    HERO_STATE(gm.multi);
+    HERO_STATE(gm.multi_reason);
+    HERO_STATE(gm.multireasonbuf);
+    HERO_STATE(gn.nomovemsg);
+    HERO_STATE(ga.afternmv);
+    HERO_STATE(go.occupation);
+    HERO_STATE(go.occtime);
+    HERO_STATE(go.occtxt);
+    HERO_STATE(gc.command_queue);
+    HERO_STATE(gc.command_count);
+    HERO_STATE(gc.cmd_key);
+    HERO_STATE(gc.clicklook_cc);
+    HERO_STATE(gl.last_command_count);
+    HERO_STATE(gi.in_doagain);
+    HERO_STATE(gi.item_action_in_progress);
+    HERO_STATE(ge.ext_tlist);
+    HERO_STATE(gx.xlock);
+    HERO_STATE(gt.trapinfo);
+    HERO_STATE(gp.p_trouble);
+    HERO_STATE(gp.p_type);
+    HERO_STATE(gp.p_aligntyp);
+    HERO_STATE(gd.dfr_pre_msg);
+    HERO_STATE(gd.dfr_post_msg);
+    HERO_STATE(gd.did_nothing_flag);
+    HERO_STATE(gd.domove_attempting);
+    HERO_STATE(gd.domove_succeeded);
+    HERO_STATE(gd.defer_see_monsters);
+    HERO_STATE(gd.done_money);
+    HERO_STATE(gd.done_seq);
+    HERO_STATE(gp.pending_terrain_effects);
+    HERO_STATE(gp.pickup_encumbrance);
+    HERO_STATE(gk.kickedloc);
+    HERO_STATE(gb.bldrpush_oid);
+    HERO_STATE(gb.bldrpushtime);
+    HERO_STATE(ge.eatmbuf);
+    HERO_STATE(gf.force_save_hs);
+    HERO_STATE(gf.followmsg);
+    HERO_STATE(gh.hero_seq);
+    HERO_STATE(gh.hitmsg_mid);
+    HERO_STATE(gh.hitmsg_prev);
+    HERO_STATE(gm.mkot_trap_warn_count);
+    HERO_STATE(go.oldcap);
+    HERO_STATE(ga.articulo_mortis);
+    HERO_STATE(gs.stealoid);
+    HERO_STATE(gs.stealmid);
+    HERO_STATE(gw.wailmsg);
+    HERO_STATE(gw.wasinwater);
+    HERO_STATE(gw.were_changes);
+    HERO_STATE(svk.killer);
+
+    /* knowledge */
+    HERO_STATE(svs.spl_book);
+    HERO_STATE(gs.spl_sortmode);
+    HERO_STATE(gs.spl_orderindx);
+    HERO_STATE(svd.disco);
+    HERO_STATE(svm.mapseenchn);
+
+    /* screen */
+    HERO_STATE(gg.gbuf);
+    HERO_STATE(gg.gbuf_start);
+    HERO_STATE(gg.gbuf_stop);
+    HERO_STATE(gg.getposx);
+    HERO_STATE(gg.getposy);
+    HERO_STATE(gb.blstats);
+    HERO_STATE(gb.blinit);
+#ifdef STATUS_HILITES
+    HERO_STATE(gb.bl_hilite_moves);
+#endif
+    HERO_STATE(gb.bot_disabled);
+    HERO_STATE(gc.cond_hilites);
+    HERO_STATE(gc.condmenu_sortorder);
+    HERO_STATE(gn.now_or_before_idx);
+    HERO_STATE(gu.update_all);
+    HERO_STATE(gv.valset);
+    HERO_STATE(disp);
+    HERO_STATE(gt.toplines);
+    HERO_STATE(gp.prevmsg);
+#ifdef DUMPLOG_CORE
+    HERO_STATE(gs.saved_pline_index);
+    HERO_STATE(gs.saved_plines);
+#endif
+    HERO_STATE(gv.viz_array);
+    HERO_STATE(gv.viz_rmin);
+    HERO_STATE(gv.viz_rmax);
+    HERO_STATE(gv.vision_full_recalc);
+
+    /* interface */
+    HERO_STATE(windowprocs);
+    HERO_STATE(WIN_MESSAGE);
+    HERO_STATE(WIN_STATUS);
+    HERO_STATE(WIN_MAP);
+    HERO_STATE(WIN_INVEN);
+    HERO_STATE(ge.en_win);
+    HERO_STATE(ge.en_via_menu);
+    HERO_STATE(gc.cached_pickinv_win);
+    HERO_STATE(gc.core_invent_state);
+    HERO_STATE(gi.in_sync_perminvent);
+    HERO_STATE(gl.last_winchoice);
+    HERO_STATE(gt.toptenwin);
+    HERO_STATE(gt.tc_gbl_data);
+
+    /* symbols */
+    HERO_STATE(gs.symset);
+    HERO_STATE(gs.showsyms);
+    HERO_STATE(gc.currentgraphics);
+    HERO_STATE(gp.primary_syms);
+    HERO_STATE(gr.rogue_syms);
+    HERO_STATE(go.ov_primary_syms);
+    HERO_STATE(go.ov_rogue_syms);
+    HERO_STATE(gs.sym_customizations);
+    HERO_STATE(gg.glyphmap_perlevel_flags);
+    HERO_STATE(gg.glyph_reset_timestamp);
+
+    /* options */
+    HERO_STATE(a11y);
+#ifdef CHANGE_COLOR
+    HERO_STATE(ga.altpalette);
+#endif
+    HERO_STATE(gc.Cmd);
+    HERO_STATE(gc.cmd_bind);
+    HERO_STATE(ga.apelist);
+    HERO_STATE(gc.color_colorings);
+    HERO_STATE(gm.menu_colorings);
+    HERO_STATE(gm.mapped_menu_cmds);
+    HERO_STATE(gp.plinemsg_types);
+    HERO_STATE(gw.wsettings);
+    HERO_STATE(go.opt_phase);
+    HERO_STATE(go.opt_initial);
+    HERO_STATE(go.opt_from_file);
+    HERO_STATE(go.opt_need_redraw);
+    HERO_STATE(go.opt_need_glyph_reset);
+    HERO_STATE(go.opt_need_promptstyle);
+    HERO_STATE(go.opt_reset_customcolors);
+    HERO_STATE(go.opt_reset_customsymbols);
+    HERO_STATE(go.opt_update_basic_palette);
+    HERO_STATE(go.opt_symset_changed);
+
+    /* partly the game's */
+    HERO_STATE(flags);
+    HERO_STATE(iflags);
+    HERO_STATE(svc.context);
+}
+
+/* call fn for every variable that belongs to the hero, always in the same
+   order */
+staticfn void
+all_hero_state(hero_state_fn fn)
+{
+    core_hero_state(fn);
+    allmain_hero_state(fn);
+    artifact_hero_state(fn);
+    botl_hero_state(fn);
+    cmd_hero_state(fn);
+    display_hero_state(fn);
+    do_hero_state(fn);
+    do_wear_hero_state(fn);
+    eat_hero_state(fn);
+    hack_hero_state(fn);
+    invent_hero_state(fn);
+    options_hero_state(fn);
+    teleport_hero_state(fn);
+    track_hero_state(fn);
+    uhitm_hero_state(fn);
+    vision_hero_state(fn);
+    windows_hero_state(fn);
+}
+
+staticfn void
+state_add_size(genericptr_t var UNUSED, size_t size)
+{
+    state_size += state_space(size);
+}
+
+staticfn void
+state_copy_out(genericptr_t var, size_t size)
+{
+    (void) memcpy((genericptr_t) state_pos, var, size);
+    state_pos += state_space(size);
+}
+
+staticfn void
+state_copy_in(genericptr_t var, size_t size)
+{
+    (void) memcpy(var, (genericptr_t) state_pos, size);
+    state_pos += state_space(size);
+}
+
+/* move state_pos to the copy of the variable that contains state_wanted */
+staticfn void
+state_find(genericptr_t var, size_t size)
+{
+    char *start = (char *) var, *wanted = (char *) state_wanted;
+
+    if (!wanted)
+        return; /* already found */
+    if (wanted >= start && wanted < start + size) {
+        state_pos += wanted - start;
+        state_wanted = (genericptr_t) 0;
+    } else {
+        state_pos += state_space(size);
+    }
+}
+
+/* where hero i's value of a variable is; 'var' is the address of the
+   variable itself, or of a part of it.  Use the HERO() macro. */
+genericptr_t
+hero_state_ptr(int i, genericptr_t var)
+{
+    if (i < 0 || i >= gh.nheroes)
+        panic("hero_state_ptr: no hero %d", i);
+    if (i == gh.active_hero)
+        return var;
+    state_pos = heroes[i].state;
+    state_wanted = var;
+    all_hero_state(state_find);
+    if (state_wanted)
+        panic("hero_state_ptr: variable doesn't belong to a hero");
+    return (genericptr_t) state_pos;
+}
+
+/* remember the fields that all heroes share */
+staticfn void
+game_part_save(struct game_part *part)
+{
+    part->flags = flags;
+    part->iflags = iflags;
+    part->context = svc.context;
+}
+
+/* the active hero has just changed; put back the fields that all share */
+staticfn void
+game_part_restore(const struct game_part *part)
+{
+#define KEEP(from, to, field) ((to).field = (from).field)
+    KEEP(part->flags, flags, debug);
+    KEEP(part->flags, flags, explore);
+    KEEP(part->flags, flags, moonphase);
+    KEEP(part->flags, flags, friday13);
+    KEEP(part->flags, flags, ins_chkpt);
+    KEEP(part->flags, flags, bones);
+
+    KEEP(part->iflags, iflags, debug_fuzzer);
+    KEEP(part->iflags, iflags, fuzzerpending);
+    KEEP(part->iflags, iflags, sanity_check);
+    KEEP(part->iflags, iflags, sanity_no_check);
+    KEEP(part->iflags, iflags, debug_overwrite_stairs);
+    KEEP(part->iflags, iflags, debug_mongen);
+    KEEP(part->iflags, iflags, debug_hunger);
+    KEEP(part->iflags, iflags, debug_prevent_pline);
+    KEEP(part->iflags, iflags, debug);
+    KEEP(part->iflags, iflags, vision_inited);
+    KEEP(part->iflags, iflags, purge_monsters);
+    KEEP(part->iflags, iflags, in_lua);
+    KEEP(part->iflags, iflags, lua_testing);
+    KEEP(part->iflags, iflags, in_parse);
+    KEEP(part->iflags, iflags, in_dumplog);
+
+    KEEP(part->context, svc.context, ident);
+    KEEP(part->context, svc.context, no_of_wizards);
+    KEEP(part->context, svc.context, current_fruit);
+    KEEP(part->context, svc.context, rndencode);
+    KEEP(part->context, svc.context, made_amulet);
+    KEEP(part->context, svc.context, mon_moving);
+    KEEP(part->context, svc.context, bypasses);
+    KEEP(part->context, svc.context, tribute);
+    /* the prizes are objects that exist once; whether the hero has been to
+       Minetown is their own */
+    KEEP(part->context, svc.context, achieveo.mines_prize_oid);
+    KEEP(part->context, svc.context, achieveo.soko_prize_oid);
+    KEEP(part->context, svc.context, achieveo.castle_prize_old);
+    KEEP(part->context, svc.context, achieveo.mines_prize_otyp);
+    KEEP(part->context, svc.context, achieveo.soko_prize_otyp);
+    KEEP(part->context, svc.context, achieveo.castle_prize_otyp);
+    KEEP(part->context, svc.context, lifelist); /* goes with svm.mvitals */
+#undef KEEP
+}
+
+/* what the hero remembers of a level; if there is nothing, either a new
+   empty memory or Null */
+staticfn struct level_memory *
+find_level_memory(struct hero *hero, int ledger, boolean create)
+{
+    struct level_memory *mem;
+    coordxy x, y;
+
+    for (mem = hero->memory; mem; mem = mem->next)
+        if (mem->ledger == ledger)
+            return mem;
+    if (!create)
+        return (struct level_memory *) 0;
+    mem = (struct level_memory *) alloc(sizeof *mem);
+    (void) memset((genericptr_t) mem, 0, sizeof *mem);
+    mem->ledger = ledger;
+    for (x = 0; x < COLNO; ++x)
+        for (y = 0; y < ROWNO; ++y) {
+            mem->glyph[x][y] = GLYPH_UNEXPLORED;
+            mem->lastseentyp[x][y] = STONE;
+        }
+    mem->next = hero->memory;
+    hero->memory = mem;
+    return mem;
+}
+
+/* copy the active hero's state into its parked place */
+staticfn void
+hero_park(struct hero *hero)
+{
+    int i;
+
+    if (!hero->state) {
+        hero->state = (char *) alloc((unsigned) state_size);
+        hero->types = (struct type_knowledge *) alloc(
+            (unsigned) (NUM_OBJECTS * sizeof (struct type_knowledge)));
+    }
+    state_pos = hero->state;
+    all_hero_state(state_copy_out);
+
+    for (i = 0; i < NUM_OBJECTS; ++i) {
+        struct type_knowledge *known = &hero->types[i];
+
+        known->oc_uname = objects[i].oc_uname;
+        known->oc_sell_minseen = objects[i].oc_sell_minseen;
+        known->oc_sell_maxseen = objects[i].oc_sell_maxseen;
+        known->oc_buy_minseen = objects[i].oc_buy_minseen;
+        known->oc_buy_maxseen = objects[i].oc_buy_maxseen;
+        known->oc_name_known = objects[i].oc_name_known;
+        known->oc_encountered = objects[i].oc_encountered;
+    }
+    for (i = 0; i < MAXDUNGEON; ++i)
+        hero->dunlev_ureached[i] = svd.dungeons[i].dunlev_ureached;
+
+    if (u.uz.dlevel) {
+        struct level_memory *mem = find_level_memory(hero, ledger_no(&u.uz),
+                                                     TRUE);
+        coordxy x, y;
+
+        for (x = 0; x < COLNO; ++x)
+            for (y = 0; y < ROWNO; ++y) {
+                mem->glyph[x][y] = levl[x][y].glyph;
+                mem->seenv[x][y] = levl[x][y].seenv;
+                mem->waslit[x][y] = levl[x][y].waslit;
+            }
+        (void) memcpy((genericptr_t) mem->lastseentyp,
+                      (genericptr_t) svl.lastseentyp, sizeof svl.lastseentyp);
+    }
+}
+
+/* make a parked hero the active one */
+staticfn void
+hero_unpark(struct hero *hero)
+{
+    struct game_part shared;
+    int i;
+
+    game_part_save(&shared);
+    state_pos = hero->state;
+    all_hero_state(state_copy_in);
+    game_part_restore(&shared);
+
+    for (i = 0; i < NUM_OBJECTS; ++i) {
+        struct type_knowledge *known = &hero->types[i];
+
+        objects[i].oc_uname = known->oc_uname;
+        objects[i].oc_sell_minseen = known->oc_sell_minseen;
+        objects[i].oc_sell_maxseen = known->oc_sell_maxseen;
+        objects[i].oc_buy_minseen = known->oc_buy_minseen;
+        objects[i].oc_buy_maxseen = known->oc_buy_maxseen;
+        objects[i].oc_name_known = known->oc_name_known;
+        objects[i].oc_encountered = known->oc_encountered;
+    }
+    for (i = 0; i < MAXDUNGEON; ++i)
+        svd.dungeons[i].dunlev_ureached = hero->dunlev_ureached[i];
+
+    if (u.uz.dlevel) {
+        struct level_memory *mem = find_level_memory(hero, ledger_no(&u.uz),
+                                                     TRUE);
+        coordxy x, y;
+
+        for (x = 0; x < COLNO; ++x)
+            for (y = 0; y < ROWNO; ++y) {
+                levl[x][y].glyph = mem->glyph[x][y];
+                levl[x][y].seenv = mem->seenv[x][y];
+                levl[x][y].waslit = mem->waslit[x][y];
+            }
+        (void) memcpy((genericptr_t) svl.lastseentyp,
+                      (genericptr_t) mem->lastseentyp, sizeof svl.lastseentyp);
+    }
+}
+
+/* once, before the options are read */
+void
+hero_state_init(void)
+{
+    state_size = 0;
+    all_hero_state(state_add_size);
+    gh.nheroes = 1;
+    gh.active_hero = 0;
+}
+
+/* make hero i the active one; prints nothing and uses no random numbers */
+void
+hero_switch(int i)
+{
+    if (i == gh.active_hero)
+        return;
+    if (i < 0 || i >= gh.nheroes || !heroes[i].state)
+        panic("hero_switch: no hero %d", i);
+
+    hero_park(&heroes[gh.active_hero]);
+    gh.active_hero = i;
+    hero_unpark(&heroes[i]);
+}
+
+#ifdef NH_TESTSEED
+/* fill a variable with rubbish */
+staticfn void
+state_spoil(genericptr_t var, size_t size)
+{
+    (void) memset(var, 0x5a, size);
+}
+
+/* park the only hero, destroy what was parked, and bring the hero back; this
+   must not make any difference to the game */
+void
+hero_swap_test(void)
+{
+    struct game_part shared;
+    coordxy x, y;
+    int i;
+
+    hero_park(&heroes[gh.active_hero]);
+    game_part_save(&shared);
+    all_hero_state(state_spoil);
+    game_part_restore(&shared);
+    for (i = 0; i < NUM_OBJECTS; ++i) {
+        objects[i].oc_uname = (char *) 0;
+        objects[i].oc_name_known = !objects[i].oc_name_known;
+        objects[i].oc_encountered = !objects[i].oc_encountered;
+        objects[i].oc_sell_minseen = objects[i].oc_buy_maxseen = 12345L;
+    }
+    for (i = 0; i < MAXDUNGEON; ++i)
+        svd.dungeons[i].dunlev_ureached = -1;
+    for (x = 0; x < COLNO; ++x)
+        for (y = 0; y < ROWNO; ++y) {
+            levl[x][y].glyph = 1;
+            levl[x][y].seenv = 0x55;
+            levl[x][y].waslit = !levl[x][y].waslit;
+            svl.lastseentyp[x][y] = LAVAPOOL;
+        }
+    hero_unpark(&heroes[gh.active_hero]);
+}
+#endif /* NH_TESTSEED */
+
+/*hero.c*/

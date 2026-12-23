@@ -36,6 +36,7 @@ early_init(int argc, char *argv[])
     monst_globals_init();
     sys_early_init();
     runtime_info_init();
+    hero_state_init();
     nhUse(argc);
     nhUse(argv[0]);
 }
@@ -1059,6 +1060,14 @@ timet_delta(time_t etim, time_t stim) /* end and start times */
     /* difftime() is a STDC routine which returns the number of seconds
        between two time_t values as a 'double' */
     return (long) difftime(etim, stim);
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+allmain_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(mvl_wtcap);
+    HERO_STATE(mvl_change);
 }
 
 /*allmain.c*/

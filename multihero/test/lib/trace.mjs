@@ -27,12 +27,8 @@ function run({ command, env, cwd, timeout, startedFile }) {
     return new Promise((resolve) => {
         // the tty port wants a terminal; script(1) supplies one
         const child = spawn('script', ['-qec', command, '/dev/null'], {
-            cwd, env, stdio: ['pipe', 'pipe', 'pipe'],
+            cwd, env, stdio: ['pipe', 'ignore', 'ignore'],
         });
-        let tail = '';
-        const keep = (data) => { tail = (tail + data.toString('latin1')).slice(-4000); };
-        child.stdout.on('data', keep);
-        child.stderr.on('data', keep);
         child.stdin.on('error', () => {});
         const started = Date.now();
         const keys = setInterval(async () => {
@@ -47,7 +43,7 @@ function run({ command, env, cwd, timeout, startedFile }) {
         child.on('close', (code, signal) => {
             clearInterval(keys);
             clearTimeout(timer);
-            resolve({ code, signal, tail });
+            resolve({ code, signal });
         });
     });
 }

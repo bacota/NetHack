@@ -3353,6 +3353,11 @@ lock_mouse_buttons(boolean savebtns)
     }
 }
 
+/* for reset_commands(): commands that were displaced by movement keys */
+static struct ext_func_tab *back_dir_cmd[N_DIRS][N_MOVEMODES];
+static uchar back_dir_key[N_DIRS][N_MOVEMODES];
+static boolean backed_dir_cmd = FALSE;
+
 /* called at startup and after number_pad is twiddled */
 void
 reset_commands(boolean initial)
@@ -3364,9 +3369,6 @@ reset_commands(boolean initial)
     static const int ylist[] = {
         'y', 'Y', C('y'), M('y'), M('Y'), M(C('y'))
     };
-    static struct ext_func_tab *back_dir_cmd[N_DIRS][N_MOVEMODES];
-    static uchar back_dir_key[N_DIRS][N_MOVEMODES];
-    static boolean backed_dir_cmd = FALSE;
     boolean flagtemp;
     int c, i, updated = 0;
     int dir, mode;
@@ -5761,6 +5763,17 @@ staticfn int
 dummyfunction(void)
 {
     return ECMD_CANCEL;
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+cmd_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(timed_occ_fn);
+    HERO_STATE(readchar_queue);
+    HERO_STATE(back_dir_cmd);
+    HERO_STATE(back_dir_key);
+    HERO_STATE(backed_dir_cmd);
 }
 
 /*cmd.c*/

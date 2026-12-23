@@ -398,7 +398,7 @@ struct instance_globals_f {
 struct instance_globals_g {
 
     /* display.c */
-    gbuf_entry gbuf[ROWNO][COLNO];
+    gbuf_entry (*gbuf)[COLNO]; /* [ROWNO][COLNO] */
     coordxy gbuf_start[ROWNO];
     coordxy gbuf_stop[ROWNO];
 
@@ -459,6 +459,10 @@ struct instance_globals_h {
     /* mhitu.c */
     unsigned hitmsg_mid;
     struct attack *hitmsg_prev;
+
+    /* hero.c */
+    int nheroes;     /* number of heroes in the game */
+    int active_hero; /* the one that 'u' and so on belong to */
 
     boolean havestate;
 };

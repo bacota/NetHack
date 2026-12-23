@@ -99,7 +99,8 @@ rng_mod(uint64_t v, int x)
    defined in a normal build.  NH_TESTSEED (environment) is the seed and
    NH_TESTTRACE a file that gets one line per turn; the game stops after
    NH_TESTTURNS turns.  Two builds that play the same game write the
-   same trace. */
+   same trace.  With NH_TESTSWAP, the hero is parked and brought back
+   every turn, which must not change anything. */
 static struct {
     unsigned long calls;
     uint64_t hash;
@@ -119,6 +120,7 @@ testseed_turn(void)
 {
     static FILE *trace = 0;
     static long turns = 0L, maxturns = 0L;
+    static boolean swaptest = FALSE;
 
     if (!turns++) {
         const char *fname = getenv("NH_TESTTRACE"),
@@ -128,7 +130,10 @@ testseed_turn(void)
             trace = fopen(fname, "w");
         if (limit)
             maxturns = atol(limit);
+        swaptest = getenv("NH_TESTSWAP") != 0;
     }
+    if (swaptest)
+        hero_swap_test();
     if (trace)
         fprintf(trace, "%ld %lu %016llx %lu %016llx %d,%d %d:%d hp%d/%d\n",
                 svm.moves,

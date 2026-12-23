@@ -1037,4 +1037,7 @@ extern int wallcolors[];
  */
 extern const glyph_info nul_glyphinfo;
 
+/* the active hero's glyph map: glyphmap[], or a copy of it */
+extern glyph_map *hero_glyphmap;
+
 #endif /* DISPLAY_H */

@@ -2,8 +2,11 @@
 // same random numbers, turn by turn.  The fuzzer plays it, and is itself
 // driven by the game's random numbers, so any stray one shows at once.
 //
-// The reference is the commit that added build-engine.sh, whose game code
-// is that of upstream.  Its engine and traces are kept in the cache.
+// The reference is the commit that added reference.txt, whose game code is
+// that of upstream.  Its engine and traces are kept in the cache.
+//
+// Every game is played twice: as it is, and with the hero parked and brought
+// back each turn (hero_swap_test() in hero.c), which must not show either.
 //
 //   NH_TESTTURNS  turns per game (50000)
 //   NH_TESTSEEDS  number of games (10)
@@ -23,7 +26,7 @@ const seeds = Number(process.env.NH_TESTSEEDS ?? 10);
 
 async function referenceCommit() {
     const { stdout } = await promisify(execFile)('git', ['-C', top, 'log',
-        '--diff-filter=A', '--format=%H', '--', 'multihero/test/build-engine.sh']);
+        '--diff-filter=A', '--format=%H', '--', 'multihero/test/reference.txt']);
     // before the first commit of all this, the working tree is the reference
     return stdout.trim().split('\n').pop() || null;
 }
@@ -55,9 +58,14 @@ describe('one-hero regression', { concurrency: 10 }, () => {
             const expected = await referenceTrace({
                 commit: commit ?? 'uncommitted', build: reference ?? current, seed,
             });
-            const { lines, panics, tail } = await fuzzTrace({ build: current, seed, turns });
-            assert.equal(firstDifference(expected, lines), null, `${panics}\n${tail.slice(-500)}`);
-            assert.equal(lines.length, turns);
+            const runs = await Promise.all([{}, { NH_TESTSWAP: '1' }].map((env) =>
+                fuzzTrace({ build: current, seed, turns, env })));
+            for (const [i, { lines, panics }] of runs.entries()) {
+                const what = i ? 'with the hero parked every turn' : 'as it is';
+                assert.equal(firstDifference(expected, lines), null,
+                    `${what}: ${JSON.stringify(firstDifference(expected, lines))}\n${panics}`);
+                assert.equal(lines.length, turns, what);
+            }
         });
     }
 });

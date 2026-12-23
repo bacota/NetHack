@@ -43,6 +43,7 @@ staticfn boolean splitting_obj_exception(struct obj *, struct obj *) NONNULLPTRS
 
 /* enum and structs are defined in wintype.h */
 static win_request_info wri_info;
+static win_request_info *perminv_wri = 0; /* for sync_perminvent() */
 static int perminv_flags = InvOptNone;
 static boolean in_perm_invent_toggled;
 
@@ -5647,7 +5648,6 @@ prepare_perminvent(winid window)
 void
 sync_perminvent(void)
 {
-    static win_request_info *wri = 0;
     const char *wport_id;
 
     if (WIN_INVEN == WIN_ERR) {
@@ -5691,18 +5691,18 @@ sync_perminvent(void)
         /* Send windowport a request to return the related settings to us */
         if ((iflags.perm_invent && !gc.core_invent_state)
             || in_perm_invent_toggled) {
-            wri = ctrl_nhwindow(WIN_INVEN, request_settings, &wri_info);
-            if (wri != 0) {
-                if ((wri->tocore.tocore_flags & (too_early)) != 0) {
+            perminv_wri = ctrl_nhwindow(WIN_INVEN, request_settings, &wri_info);
+            if (perminv_wri != 0) {
+                if ((perminv_wri->tocore.tocore_flags & (too_early)) != 0) {
                     /* don't be too noisy about this as it's really
                      * a startup timing issue. Just set a marker. */
                     iflags.perm_invent_pending = TRUE;
                     return;
                 }
-                if ((wri->tocore.tocore_flags & (too_small | prohibited))
+                if ((perminv_wri->tocore.tocore_flags & (too_small | prohibited))
                     != 0) {
                     /* sizes aren't good enough */
-                    if ((wri->tocore.tocore_flags & prohibited) != 0) {
+                    if ((perminv_wri->tocore.tocore_flags & prohibited) != 0) {
                         set_option_mod_status("perm_invent", set_gameview);
                         set_option_mod_status("perminv_mode", set_gameview);
                     }
@@ -5714,9 +5714,9 @@ sync_perminvent(void)
                     pline("%s could not be enabled.", wport_id);
                     pline("%s needs a terminal that is at least %dx%d, yours "
                           "is %dx%d.",
-                          wport_id, wri->tocore.needrows,
-                          wri->tocore.needcols, wri->tocore.haverows,
-                          wri->tocore.havecols);
+                          wport_id, perminv_wri->tocore.needrows,
+                          perminv_wri->tocore.needcols, perminv_wri->tocore.haverows,
+                          perminv_wri->tocore.havecols);
                     wait_synch();
                     return;
                 }
@@ -5725,7 +5725,7 @@ sync_perminvent(void)
         }
     }
 
-    if (!wri || wri->tocore.maxslot == 0)
+    if (!perminv_wri || perminv_wri->tocore.maxslot == 0)
         return;
 
     if (in_perm_invent_toggled
@@ -5757,6 +5757,16 @@ perm_invent_toggled(boolean negated)
     }
     gp.perm_invent_toggling_direction = toggling_not;
     in_perm_invent_toggled = FALSE;
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+invent_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(wri_info);
+    HERO_STATE(perminv_wri);
+    HERO_STATE(perminv_flags);
+    HERO_STATE(in_perm_invent_toggled);
 }
 
 /*invent.c*/

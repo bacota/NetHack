@@ -1727,6 +1727,7 @@ stop_donning(
 }
 
 static NEARDATA int Narmorpieces, Naccessories;
+static char offdelaybuf[60]; /* gn.nomovemsg for armoroff() */
 
 /* assign values to Narmorpieces and Naccessories */
 staticfn void
@@ -1919,7 +1920,6 @@ cursed(struct obj *otmp)
 int
 armoroff(struct obj *otmp)
 {
-    static char offdelaybuf[60];
     int delay = -objects[otmp->otyp].oc_delay;
     const char *what = 0;
 
@@ -3499,6 +3499,13 @@ count_worn_armor(void)
     if (uarmu) ret++;
 
     return ret;
+}
+
+/* state in this file that belongs to the hero; see hero.c */
+void
+do_wear_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(offdelaybuf);
 }
 
 /*do_wear.c*/

@@ -104,4 +104,15 @@ rest_track(NHFILE *nhfp)
     }
 }
 
+#ifndef SFCTOOL
+/* state in this file that belongs to the hero; see hero.c */
+void
+track_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(utcnt);
+    HERO_STATE(utpnt);
+    HERO_STATE(utrack);
+}
+#endif /* !SFCTOOL */
+
 /*track.c*/
