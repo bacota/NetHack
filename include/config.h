@@ -667,6 +667,13 @@ typedef unsigned char uchar;
 #endif /* NO_CHRONICLE */
 
 /* #define DUMPLOG */  /* End-of-game dump logs */
+#if defined(UNIX) && defined(SYSCF) && !defined(NOTTYGRAPHICS)
+/* players get theirs in server mode, see sys/unix/herosrv.c; otherwise
+   nothing is written unless sysconf has a DUMPLOGFILE */
+#ifndef DUMPLOG
+#define DUMPLOG
+#endif
+#endif
 
 #define USE_ISAAC64 /* Use cross-platform, bundled RNG */
 

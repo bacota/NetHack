@@ -495,16 +495,20 @@ heroes_new_turn(void)
     }
     run_timers();
     run_regions();
+    heroes_safe_point();
     for_each_hero(i) {
         hero_new_turn();
         dosounds();
     }
     do_storms();
+    heroes_safe_point();
     for_each_hero(i)
         hero_new_turn_late();
     level_move_terrain();
+    heroes_safe_point();
     for_each_hero(i)
         hero_count_helpless();
+    heroes_safe_point();
 }
 
 /* can some hero act before the next turn? */
@@ -514,7 +518,8 @@ can_some_hero_move(void)
     int i;
 
     for (i = 0; i < gh.nheroes; ++i)
-        if (HERO(i, struct you, u).umovement >= NORMAL_SPEED)
+        if (is_hero_playing(i)
+            && HERO(i, struct you, u).umovement >= NORMAL_SPEED)
             return TRUE;
     return FALSE;
 }
@@ -534,8 +539,9 @@ heroes_round(void)
             hero_loop_top();
             hero_input_phase();
             heroes_refresh(); /* even some of what takes no time is seen */
-        } while (!svc.context.move);
+        } while (!svc.context.move && !is_hero_leaving());
         u.umovement -= NORMAL_SPEED;
+        heroes_safe_point();
     }
 
     for_each_hero(i) {
@@ -547,6 +553,7 @@ heroes_round(void)
             svc.context.mon_moving = FALSE;
         }
     }
+    heroes_safe_point();
     svc.context.mon_moving = TRUE;
     do {
         monscanmove = movemon();
@@ -560,6 +567,7 @@ heroes_round(void)
     for_each_hero(i)
         if (u.umovement >= NORMAL_SPEED)
             hero_took_time();
+    heroes_safe_point();
     heroes_refresh();
 }
 

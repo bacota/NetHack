@@ -14,7 +14,6 @@ staticfn void wildmiss(struct monst *, struct attack *);
 staticfn void calc_mattacku_vars(struct monst *, boolean *, boolean *,
                                  boolean *, boolean *);
 staticfn void summonmu(struct monst *, boolean);
-staticfn int hitmu(struct monst *, struct attack *);
 staticfn int gulpmu(struct monst *, struct attack *);
 staticfn int explmu(struct monst *, struct attack *, boolean);
 staticfn void mayberem(struct monst *, const char *, struct obj *,
@@ -1141,7 +1140,7 @@ magic_negation(struct monst *mon)
  * hitmu: monster hits you
  * returns MM_ flags
 */
-staticfn int
+int
 hitmu(struct monst *mtmp, struct attack *mattk)
 {
     struct permonst *mdat = mtmp->data;

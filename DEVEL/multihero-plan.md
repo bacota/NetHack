@@ -160,7 +160,7 @@ descriptions are not.
    hero on the level, not only the active one.
 7. Switch the interface (7.1).
 
-It prints no message and uses no random numbers. `hero_push(i)`/`hero_pop()` wrap it for "act on Bob,
+It prints no message and uses no random numbers. `hero_visit()`/`hero_visit_end()` wrap it for "act on Bob,
 then return to Alice", and nest.
 
 It must not be called while the active hero has an object in flight, unless that object is
@@ -251,7 +251,7 @@ differences to the hero through the normal functions, with that hero active:
 
 | Change on the proxy | Applied to the hero as |
 |---|---|
-| lower `mhp` | `losehp()`, killer "Alice, the Valkyrie" |
+| lower `mhp` | `losehp()`, killer "Alice the Valkyrie" |
 | `mcanmove`/`mfrozen`, `msleeping` | `nomul(-n)` with a reason |
 | `mblinded`, `mconf`, `mstun` | `make_blinded()`, `make_confused()`, `make_stunned()` |
 | speed | intrinsic or temporary `Fast` |
@@ -283,6 +283,12 @@ killer active, before `malign` is used.
 Melee needs no redirect: `do_attack()` and `hmon()` run against the proxy with the attacker
 active, then settle. `mhitm_ad_*()` in `uhitm.c` (polymorphed attackers) already have separate
 "hero attacks monster" and "monster attacks hero" branches; use the second for special damage.
+
+What a hero's own functions need to know about the other hero (resistances, armor class,
+reflection) is asked of them by visiting them too, because a proxy has no inventory. A visit sets
+`mon_moving`, since what happens isn't the visited hero's own doing. An attack by a polymorphed hero
+is, for the other hero, an attack by a monster: `damageum()` calls `hitmu()` with the attacker's
+proxy.
 
 Not supported at first, refused with a message: grabbing or engulfing a hero, stealing from a
 hero, riding, saddling, leashing or taming a hero.
@@ -942,9 +948,12 @@ checked-out branch. Leave `nhweb/` (build output left from the `bruce` branch), 
    two terminals, and the placing part of test 9. Hero-on-hero attacks and level changes refused, and
    no saving. Until stage 8, a game can't start while a player who has chosen a hero is away.
    Until stage 6, `is_hero_spared()` keeps anything from happening to a proxy, in the functions that
-   5.3 redirects. Still to be written: the recording interface of test 8 (stage 8, which needs it for
+   5.3 redirects; it stays in `migrate_to_level()` until stage 7, and in `tamedog()`. Still to be written: the recording interface of test 8 (stage 8, which needs it for
    saved games), and the check in test 9 that the places are connected to the stairs (stage 9).
-6. **Death and combat**: sections 10, 5.2 and 5.3.
+6. **Death and combat**: sections 10, 5.2 and 5.3, and the scenes of test 4 for them
+   (`multihero/test/scenes.test.mjs`). A hero who dies while no other is left alive, even if both
+   die in the same moment, ends the game in `really_done()`. Death by drowning and lava is left to
+   the fuzzer (`NH_TESTDEATHS`), and the scenes with shops come with stage 9.
 7. **Different levels**: section 9, 6.3 and 6.4, with the Rogue level part of test 8.
 8. **Saving and restarting**: section 12, 9.1 and 8.6, with the saving part of test 8.
 9. **Shared things**: section 11, including a quest per role, with the rest of test 9.
@@ -962,7 +971,7 @@ matters: `hero_switch()` from stage 2 also switches the interfaces of stage 4.
 - **Missed state** (4.1) is the main risk: hundreds of globals, and a miss gives odd behaviour, not
   a crash. Here it can also show one player another's secrets. Tests 2, 3 and 5 are the defence.
 - **Switching in the middle of an action.** Redirects switch heroes deep inside zaps and
-  explosions. Callers that cached `u.ux` or `gi.invent` go wrong. Always use `hero_push`/`hero_pop`,
+  explosions. Callers that cached `u.ux` or `gi.invent` go wrong. Always use `hero_visit()`/`hero_visit_end()`,
   and check callers when adding a redirect.
 - **Carrying on after death** (section 10). About 50 places run on after a hero has died. The checks
   on `is_leaving` cover the ones found by reading; the fuzzer with several heroes has to find the

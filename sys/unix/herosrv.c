@@ -28,6 +28,11 @@
  *              what was typed ahead is out of date; 'arrows' are the keys
  *              that go up, down, right and left, which the number_pad
  *              option and key bindings change
+ *      {"type":"left","hero":N,
+ *       "how":"died" or "quit" or "escaped" or "ascended"}
+ *              hero N is out of the game, but others are still in it;
+ *              the file "heroN.txt" tells how they did.  It is written for
+ *              the last hero too, with whom the game ends.
  *      {"type":"error","text":"..."}
  *              the game can't start
  * and the host sends words:
@@ -315,6 +320,30 @@ herosrv_hero(void)
         wizard = TRUE, discover = FALSE;
 }
 
+/* the active hero has died, or left the game in another way */
+void
+herosrv_left(int how)
+{
+    char msg[BUFSZ];
+
+    Snprintf(msg, sizeof msg,
+             "{\"type\":\"left\",\"hero\":%d,\"how\":\"%s\"}\n",
+             gh.active_hero,
+             (how == QUIT) ? "quit" : (how == ESCAPED) ? "escaped"
+             : (how == ASCENDED) ? "ascended" : "died");
+    control_send(msg);
+}
+
+/* the file for the active hero's end-of-game log, in the game's directory */
+const char *
+herosrv_dumplog(void)
+{
+    static char fname[20];
+
+    Sprintf(fname, "hero%d.txt", gh.active_hero);
+    return fname;
+}
+
 /* the size of the active hero's screen */
 void
 herosrv_screen_size(int *rows, int *cols)
@@ -520,7 +549,7 @@ is_everyone_auto(void)
     int i;
 
     for (i = 0; i < nslots; ++i)
-        if (!slots[i].is_auto)
+        if (!slots[i].is_auto && is_hero_playing(i))
             return FALSE;
     return TRUE;
 }
@@ -561,7 +590,7 @@ hero_wait(void)
         (void) fflush(slots[i].out);
 
     while (slot->nextkey == slot->nkeys) {
-        if (program_state.done_hup || control_fd < 0
+        if (program_state.done_hup || control_fd < 0 || is_hero_leaving()
             || (slot->is_auto && !(at_command && is_everyone_auto())))
             return EOF;
         if (!is_announced) {

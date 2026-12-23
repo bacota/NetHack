@@ -6,6 +6,8 @@
 
 staticfn int explosionmask(struct monst *, uchar, char) NONNULLARG1;
 staticfn void engulfer_explosion_msg(uchar, char);
+struct explosion_info;
+staticfn void explode_hurts_you(struct explosion_info *, int, struct monst *);
 
 /* Note: Arrays are column first, while the screen is row first */
 static const int explosion[3][3] = {
@@ -178,6 +180,125 @@ engulfer_explosion_msg(uchar adtyp, char olet)
     }
 }
 
+/* everything about an explosion that matters to a hero in it */
+struct explosion_info {
+    uchar adtyp;
+    char olet;
+    int type, dam, damu, do_hallu;
+    const char *str, *unmorphed_str;
+    boolean generic, isgrabbing;
+};
+
+/* the active hero is caught in an explosion */
+staticfn void
+explode_hurts_you(
+    struct explosion_info *ouch,
+    int uhurt,         /* 1=items damaged, 2=you and items damaged */
+    struct monst *by)  /* another hero whose explosion it is, or Null */
+{
+    uchar adtyp = ouch->adtyp;
+    char olet = ouch->olet, hallu_buf[BUFSZ];
+    int type = ouch->type, dam = ouch->dam, damu = ouch->damu,
+        do_hallu = ouch->do_hallu;
+    const char *str = ouch->str, *unmorphed_str = ouch->unmorphed_str;
+    boolean generic = ouch->generic;
+
+    /* give message for any monster-induced explosion
+       or player-induced one other than scroll of fire */
+    if (flags.verbose && (type < 0 || olet != SCROLL_CLASS || by)) {
+        if (do_hallu) { /* (see explanation above) */
+            do {
+                Sprintf(hallu_buf, "%s explosion",
+                        s_suffix(rndmonnam((char *) 0)));
+            } while (*hallu_buf != lowc(*hallu_buf));
+            str = hallu_buf;
+        }
+        You("are caught in the %s%s!",
+            unmorphed_str ? s_suffix(unmorphed_str) : str,
+            unmorphed_str ? " explosion" : "");
+        iflags.last_msg = PLNMSG_CAUGHT_IN_EXPLOSION;
+    }
+    /* do property damage first, in case we end up leaving bones */
+    if (adtyp == AD_FIRE)
+        burn_away_slime();
+    if (Invulnerable) {
+        damu = 0;
+        You("are unharmed!");
+    } else if (adtyp == AD_PHYS || adtyp == AD_ACID)
+        damu = Maybe_Adjust_Phys(damu, STRANGE_OBJECT);
+    if (adtyp == AD_FIRE) {
+        (void) burnarmor(&gy.youmonst);
+        ignite_items(gi.invent);
+    }
+    (void) destroy_items(&gy.youmonst, (int) adtyp, dam);
+
+    ugolemeffects((int) adtyp, damu);
+    if (uhurt == 2) {
+        if (ouch->isgrabbing)
+            damu *= 2;
+        /* hero does not get same fire-resistant vs cold and
+           cold-resistant vs fire double damage as monsters [why not?] */
+        if (Upolyd)
+            u.mh -= damu;
+        else
+            u.uhp -= damu;
+        disp.botl = TRUE;
+    }
+
+    /* You resisted the damage, lets not keep that to ourselves */
+    if (uhurt == 1)
+        monstseesu_ad(adtyp);
+    else
+        monstunseesu_ad(adtyp);
+
+    if (u.uhp <= 0 || (Upolyd && u.mh <= 0)) {
+        if (Upolyd) {
+            rehumanize();
+        } else {
+            if (olet == MON_EXPLODE) {
+                if (generic) {
+                    /* explosion was unseen; str=="explosion", */
+                    /* svk.killer.name=="gas spore's explosion" */
+                    if (!strcmp(str, "explosion"))
+                        Strcpy(svk.killer.name, str);
+                } else if (str != svk.killer.name && str != hallu_buf) {
+                    Strcpy(svk.killer.name, str);
+                }
+                svk.killer.format = KILLED_BY_AN;
+            } else if (olet == TRAP_EXPLODE) {
+                svk.killer.format = NO_KILLER_PREFIX;
+                Snprintf(svk.killer.name, sizeof svk.killer.name,
+                         "caught %sself in a %s", uhim(),
+                         str);
+            } else if (by) {
+                svk.killer.format = KILLED_BY;
+                Snprintf(svk.killer.name, sizeof svk.killer.name, "%s %s",
+                         s_suffix(mon_nam(by)), str);
+            } else if (type >= 0 && olet != SCROLL_CLASS) {
+                svk.killer.format = NO_KILLER_PREFIX;
+                Snprintf(svk.killer.name, sizeof svk.killer.name,
+                         "caught %sself in %s own %s", uhim(),
+                         uhis(), str);
+            } else {
+                svk.killer.format = (!strcmpi(str, "tower of flame")
+                                 || !strcmpi(str, "fireball"))
+                                    ? KILLED_BY_AN
+                                    : KILLED_BY;
+                Strcpy(svk.killer.name, str);
+            }
+            if (iflags.last_msg == PLNMSG_CAUGHT_IN_EXPLOSION
+                || iflags.last_msg == PLNMSG_TOWER_OF_FLAME) /*seffects()*/
+                pline("It is fatal.");
+            else
+                pline_The("%s is fatal.", str);
+            /* Known BUG: BURNING suppresses corpse in bones data,
+               but done does not handle killer reason correctly */
+            done((adtyp == AD_FIRE) ? BURNING : DIED);
+        }
+    }
+    exercise(A_STR, FALSE);
+}
+
 /* Note: I had to choose one of three possible kinds of "type" when writing
  * this function: a wand type (like in zap.c), an adtyp, or an object type.
  * Wand types get complex because they must be converted to adtyps for
@@ -221,6 +342,10 @@ explode(
     short exploding_wand_typ = 0;
     boolean you_exploding = (olet == MON_EXPLODE && type >= 0);
     boolean didmsg = FALSE;
+    struct explosion_info ouch;
+    uchar hurt_heroes[MAXHEROES]; /* like uhurt, for the others */
+
+    (void) memset((genericptr_t) hurt_heroes, 0, sizeof hurt_heroes);
 
     if (olet == WAND_CLASS) { /* retributive strike */
         /* 'type' is passed as (wand's object type * -1); save
@@ -387,7 +512,13 @@ explode(
                 mtmp = u.usteed;
             if (mtmp && DEADMONSTER(mtmp))
                 mtmp = 0;
-            if (mtmp) {
+            if (mtmp && hero_of_proxy(mtmp) >= 0) {
+                struct hero_visit visit;
+
+                hero_visit(&visit, hero_of_proxy(mtmp));
+                explmask[i][j] |= explosionmask(&gy.youmonst, adtyp, olet);
+                hero_visit_end(&visit);
+            } else if (mtmp) {
                 explmask[i][j] |= explosionmask(mtmp, adtyp, olet);
             }
 
@@ -503,6 +634,15 @@ explode(
                     mtmp = u.usteed;
                 if (!mtmp)
                     continue;
+                if (hero_of_proxy(mtmp) >= 0) {
+                    hurt_heroes[hero_of_proxy(mtmp)]
+                        = ((explmask[i][j] & EXPL_HERO) != 0) ? 1 : 2;
+                    if (cansee(xx, yy))
+                        pline("%s is caught in the %s%s!", Monnam(mtmp),
+                              unmorphed_str ? s_suffix(unmorphed_str) : str,
+                              unmorphed_str ? " explosion" : "");
+                    continue;
+                }
                 if (do_hallu) {
                     int tryct = 0;
 
@@ -608,101 +748,36 @@ explode(
     }
 
     /* Do your injury last */
+    ouch.adtyp = adtyp, ouch.olet = olet;
+    ouch.type = type, ouch.dam = dam;
+    ouch.str = str, ouch.unmorphed_str = unmorphed_str;
+    ouch.generic = generic;
     if (uhurt) {
-        /* give message for any monster-induced explosion
-           or player-induced one other than scroll of fire */
-        if (flags.verbose && (type < 0 || olet != SCROLL_CLASS)) {
-            if (do_hallu) { /* (see explanation above) */
-                do {
-                    Sprintf(hallu_buf, "%s explosion",
-                            s_suffix(rndmonnam((char *) 0)));
-                } while (*hallu_buf != lowc(*hallu_buf));
-                str = hallu_buf;
-            }
-            You("are caught in the %s%s!",
-                unmorphed_str ? s_suffix(unmorphed_str) : str,
-                unmorphed_str ? " explosion" : "");
-            iflags.last_msg = PLNMSG_CAUGHT_IN_EXPLOSION;
-        }
-        /* do property damage first, in case we end up leaving bones */
-        if (adtyp == AD_FIRE)
-            burn_away_slime();
-        if (Invulnerable) {
-            damu = 0;
-            You("are unharmed!");
-        } else if (adtyp == AD_PHYS || adtyp == AD_ACID)
-            damu = Maybe_Adjust_Phys(damu, STRANGE_OBJECT);
-        if (adtyp == AD_FIRE) {
-            (void) burnarmor(&gy.youmonst);
-            ignite_items(gi.invent);
-        }
-        (void) destroy_items(&gy.youmonst, (int) adtyp, dam);
-
-        ugolemeffects((int) adtyp, damu);
-        if (uhurt == 2) {
-            /* if poly'd hero is grabbing another victim, hero takes
-               double damage (note: don't rely on u.ustuck here because
-               that victim might have been killed when hit by the blast) */
-            if (grabbing && dist2((int) grabxy.x, (int) grabxy.y, x, y) <= 2)
-                damu *= 2;
-            /* hero does not get same fire-resistant vs cold and
-               cold-resistant vs fire double damage as monsters [why not?] */
-            if (Upolyd)
-                u.mh -= damu;
-            else
-                u.uhp -= damu;
-            disp.botl = TRUE;
-        }
-
-        /* You resisted the damage, lets not keep that to ourselves */
-        if (uhurt == 1)
-            monstseesu_ad(adtyp);
-        else
-            monstunseesu_ad(adtyp);
-
-        if (u.uhp <= 0 || (Upolyd && u.mh <= 0)) {
-            if (Upolyd) {
-                rehumanize();
-            } else {
-                if (olet == MON_EXPLODE) {
-                    if (generic) {
-                        /* explosion was unseen; str=="explosion", */
-                        /* svk.killer.name=="gas spore's explosion" */
-                        if (!strcmp(str, "explosion"))
-                            Strcpy(svk.killer.name, str);
-                    } else if (str != svk.killer.name && str != hallu_buf) {
-                        Strcpy(svk.killer.name, str);
-                    }
-                    svk.killer.format = KILLED_BY_AN;
-                } else if (olet == TRAP_EXPLODE) {
-                    svk.killer.format = NO_KILLER_PREFIX;
-                    Snprintf(svk.killer.name, sizeof svk.killer.name,
-                             "caught %sself in a %s", uhim(),
-                             str);
-                } else if (type >= 0 && olet != SCROLL_CLASS) {
-                    svk.killer.format = NO_KILLER_PREFIX;
-                    Snprintf(svk.killer.name, sizeof svk.killer.name,
-                             "caught %sself in %s own %s", uhim(),
-                             uhis(), str);
-                } else {
-                    svk.killer.format = (!strcmpi(str, "tower of flame")
-                                     || !strcmpi(str, "fireball"))
-                                        ? KILLED_BY_AN
-                                        : KILLED_BY;
-                    Strcpy(svk.killer.name, str);
-                }
-                if (iflags.last_msg == PLNMSG_CAUGHT_IN_EXPLOSION
-                    || iflags.last_msg == PLNMSG_TOWER_OF_FLAME) /*seffects()*/
-                    pline("It is fatal.");
-                else
-                    pline_The("%s is fatal.", str);
-                /* Known BUG: BURNING suppresses corpse in bones data,
-                   but done does not handle killer reason correctly */
-                done((adtyp == AD_FIRE) ? BURNING : DIED);
-            }
-        }
-        exercise(A_STR, FALSE);
+        ouch.damu = damu;
+        ouch.do_hallu = do_hallu;
+        /* if poly'd hero is grabbing another victim, hero takes
+           double damage (note: don't rely on u.ustuck here because
+           that victim might have been killed when hit by the blast) */
+        ouch.isgrabbing = (grabbing
+                           && dist2((int) grabxy.x, (int) grabxy.y, x, y)
+                              <= 2);
+        explode_hurts_you(&ouch, uhurt, (struct monst *) 0);
     }
+    /* and that of other heroes */
+    for (i = 0; i < gh.nheroes; ++i)
+        if (hurt_heroes[i]) {
+            struct hero_visit visit;
+
+            hero_visit(&visit, i);
+            if (!is_hero_leaving()) {
+                ouch.damu = dam;
+                ouch.do_hallu = 0;
+                ouch.isgrabbing = FALSE;
+                explode_hurts_you(&ouch, hurt_heroes[i],
+                                  hero_visitor(&visit));
+            }
+            hero_visit_end(&visit);
+        }
 
     if (shopdamage) {
         pay_for_damage((adtyp == AD_FIRE) ? "burn away"

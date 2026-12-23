@@ -5,6 +5,8 @@
 
 #include "hack.h"
 
+staticfn boolean m_throw_hits_you(struct monst *, struct obj **, boolean,
+                                  boolean *, int *);
 staticfn int monmulti(struct monst *, struct obj *, struct obj *);
 staticfn void monshoot(struct monst *, struct obj *, struct obj *);
 staticfn boolean ucatchgem(struct obj *, struct monst *);
@@ -568,6 +570,132 @@ u_catch_thrown_obj(struct obj *otmp)
      || (!(pre) && IS_SINK(levl[gb.bhitpos.x][gb.bhitpos.y].typ))      \
      )
 
+/* a missile thrown by 'mon' arrives at the active hero; returns TRUE if it
+   doesn't fly on */
+staticfn boolean
+m_throw_hits_you(
+    struct monst *mon,
+    struct obj **obj_p,         /* missile; might be used up */
+    boolean tethered_weapon,
+    boolean *return_flightpath, /* set if it has to go back to 'mon' */
+    int *blindinc)              /* set if it blinds the hero */
+{
+    struct obj *singleobj = *obj_p;
+    int hitu = 0, oldumort;
+
+    if (gm.multi)
+        nomul(0);
+
+    /* hero might be poly'd into a unicorn */
+    if (singleobj->oclass == GEM_CLASS && ucatchgem(singleobj, mon))
+        return TRUE;
+
+    if (!tethered_weapon && u_catch_thrown_obj(singleobj))
+        return TRUE;
+
+    if (singleobj->oclass == POTION_CLASS) {
+        potionhit(&gy.youmonst, singleobj, POTHIT_MONST_THROW);
+        return TRUE;
+    }
+    oldumort = u.umortality;
+
+    switch (singleobj->otyp) {
+    case EGG:
+        if (!touch_petrifies(&mons[singleobj->corpsenm])) {
+            impossible("monster throwing egg type %d",
+                       singleobj->corpsenm);
+            hitu = 0;
+            break;
+        }
+        FALLTHROUGH;
+        /*FALLTHRU*/
+    case CREAM_PIE:
+    case BLINDING_VENOM:
+        hitu = thitu(8, 0, &singleobj, (char *) 0);
+        break;
+    default:
+        {
+            int dam, hitv;
+
+            dam = dmgval(singleobj, &gy.youmonst);
+            hitv = 3 - distmin(u.ux, u.uy, mon->mx, mon->my);
+            if (hitv < -4)
+                hitv = -4;
+            /* [elves get a shooting bonus, orcs don't...] */
+            if (is_elf(mon->data)
+                && objects[singleobj->otyp].oc_skill == -P_BOW) {
+                hitv++;
+                if (MON_WEP(mon) && MON_WEP(mon)->otyp == ELVEN_BOW)
+                    hitv++;
+                if (singleobj->otyp == ELVEN_ARROW)
+                    dam++;
+            }
+            if (bigmonst(gy.youmonst.data))
+                hitv++;
+            hitv += 8 + singleobj->spe;
+            if (dam < 1)
+                dam = 1;
+            if (singleobj->otyp != ACID_VENOM)
+                dam = Maybe_Adjust_Phys(dam, singleobj->otyp);
+            hitu = thitu(hitv, dam, &singleobj, (char *) 0);
+        }
+    }
+    if (hitu && singleobj->opoisoned && is_poisonable(singleobj)) {
+        char onmbuf[BUFSZ], knmbuf[BUFSZ];
+
+        Strcpy(onmbuf, xname(singleobj));
+        Strcpy(knmbuf, killer_xname(singleobj));
+        poisoned(onmbuf, A_STR, knmbuf,
+                 /* if damage triggered life-saving,
+                    poison is limited to attrib loss */
+                 (u.umortality > oldumort) ? 0 : 10, TRUE);
+    }
+    if (hitu && can_blnd((struct monst *) 0, &gy.youmonst,
+                         (uchar) ((singleobj->otyp == BLINDING_VENOM)
+                                     ? AT_SPIT
+                                     : AT_WEAP),
+                         singleobj)) {
+        *blindinc = rnd(25);
+        if (singleobj->otyp == CREAM_PIE) {
+            if (!Blind)
+                pline("Yecch!  You've been creamed.");
+            else
+                pline("There's %s sticky all over your %s.",
+                      something, body_part(FACE));
+        } else if (singleobj->otyp == BLINDING_VENOM) {
+            const char *eyes = body_part(EYE);
+
+            if (eyecount(gy.youmonst.data) != 1)
+                eyes = makeplural(eyes);
+            /* venom in the eyes */
+            if (!Blind)
+                pline_The("venom blinds you.");
+            else
+                Your("%s %s.", eyes, vtense(eyes, "sting"));
+        }
+    }
+    if (hitu && singleobj->otyp == EGG) {
+        if (!Stoned && !Stone_resistance
+            && !(poly_when_stoned(gy.youmonst.data)
+                 && polymon(PM_STONE_GOLEM))) {
+            make_stoned(5L, (char *) 0, KILLED_BY, "");
+        }
+    }
+    stop_occupation();
+    if (hitu) {
+        if (!tethered_weapon) {
+            (void) drop_throw(singleobj, hitu, u.ux, u.uy);
+        } else {
+            /* ready for return journey */
+            *return_flightpath = TRUE;
+        }
+        *obj_p = singleobj;
+        return TRUE;
+    }
+    *obj_p = singleobj;
+    return FALSE;
+}
+
 void
 m_throw(
     struct monst *mon,      /* launching monster */
@@ -580,7 +708,7 @@ m_throw(
     struct obj *singleobj;
     boolean forcehit;
     char sym = obj->oclass;
-    int hitu = 0, oldumort, blindinc = 0;
+    int blindinc = 0;
     const struct throw_and_return_weapon *arw = autoreturn_weapon(obj);
     boolean tethered_weapon =
                 (obj == MON_WEP(mon) && arw && arw->tethered != 0),
@@ -677,7 +805,24 @@ m_throw(
             observe_object(singleobj);
 
         mtmp = m_at(gb.bhitpos.x, gb.bhitpos.y);
-        if (mtmp && shade_miss(mon, mtmp, singleobj, TRUE, TRUE)) {
+        if (mtmp && hero_of_proxy(mtmp) >= 0) { /* another hero */
+            struct hero_visit visit;
+            int blinded = 0;
+            boolean has_stopped = FALSE;
+
+            hero_visit(&visit, hero_of_proxy(mtmp));
+            if (!is_hero_leaving())
+                has_stopped = m_throw_hits_you(mon, &singleobj,
+                                               tethered_weapon,
+                                               &return_flightpath, &blinded);
+            if (blinded) {
+                u.ucreamed += blinded;
+                make_blinded(BlindedTimeout + (long) blinded, FALSE);
+            }
+            hero_visit_end(&visit);
+            if (has_stopped)
+                break;
+        } else if (mtmp && shade_miss(mon, mtmp, singleobj, TRUE, TRUE)) {
             /* if mtmp is a shade and missile passes harmlessly through it,
                give message and skip it in order to keep going */
             mtmp = (struct monst *) 0;
@@ -685,114 +830,9 @@ m_throw(
             if (ohitmon(mtmp, singleobj, range, TRUE))
                 break;
         } else if (u_at(gb.bhitpos.x, gb.bhitpos.y)) {
-            if (gm.multi)
-                nomul(0);
-
-            /* hero might be poly'd into a unicorn */
-            if (singleobj->oclass == GEM_CLASS && ucatchgem(singleobj, mon))
+            if (m_throw_hits_you(mon, &singleobj, tethered_weapon,
+                                 &return_flightpath, &blindinc))
                 break;
-
-            if (!tethered_weapon && u_catch_thrown_obj(singleobj))
-                break;
-
-            if (singleobj->oclass == POTION_CLASS) {
-                potionhit(&gy.youmonst, singleobj, POTHIT_MONST_THROW);
-                break;
-            }
-            oldumort = u.umortality;
-
-            switch (singleobj->otyp) {
-            case EGG:
-                if (!touch_petrifies(&mons[singleobj->corpsenm])) {
-                    impossible("monster throwing egg type %d",
-                               singleobj->corpsenm);
-                    hitu = 0;
-                    break;
-                }
-                FALLTHROUGH;
-                /*FALLTHRU*/
-            case CREAM_PIE:
-            case BLINDING_VENOM:
-                hitu = thitu(8, 0, &singleobj, (char *) 0);
-                break;
-            default:
-                {
-                    int dam, hitv;
-
-                    dam = dmgval(singleobj, &gy.youmonst);
-                    hitv = 3 - distmin(u.ux, u.uy, mon->mx, mon->my);
-                    if (hitv < -4)
-                        hitv = -4;
-                    /* [elves get a shooting bonus, orcs don't...] */
-                    if (is_elf(mon->data)
-                        && objects[singleobj->otyp].oc_skill == -P_BOW) {
-                        hitv++;
-                        if (MON_WEP(mon) && MON_WEP(mon)->otyp == ELVEN_BOW)
-                            hitv++;
-                        if (singleobj->otyp == ELVEN_ARROW)
-                            dam++;
-                    }
-                    if (bigmonst(gy.youmonst.data))
-                        hitv++;
-                    hitv += 8 + singleobj->spe;
-                    if (dam < 1)
-                        dam = 1;
-                    if (singleobj->otyp != ACID_VENOM)
-                        dam = Maybe_Adjust_Phys(dam, singleobj->otyp);
-                    hitu = thitu(hitv, dam, &singleobj, (char *) 0);
-                }
-            }
-            if (hitu && singleobj->opoisoned && is_poisonable(singleobj)) {
-                char onmbuf[BUFSZ], knmbuf[BUFSZ];
-
-                Strcpy(onmbuf, xname(singleobj));
-                Strcpy(knmbuf, killer_xname(singleobj));
-                poisoned(onmbuf, A_STR, knmbuf,
-                         /* if damage triggered life-saving,
-                            poison is limited to attrib loss */
-                         (u.umortality > oldumort) ? 0 : 10, TRUE);
-            }
-            if (hitu && can_blnd((struct monst *) 0, &gy.youmonst,
-                                 (uchar) ((singleobj->otyp == BLINDING_VENOM)
-                                             ? AT_SPIT
-                                             : AT_WEAP),
-                                 singleobj)) {
-                blindinc = rnd(25);
-                if (singleobj->otyp == CREAM_PIE) {
-                    if (!Blind)
-                        pline("Yecch!  You've been creamed.");
-                    else
-                        pline("There's %s sticky all over your %s.",
-                              something, body_part(FACE));
-                } else if (singleobj->otyp == BLINDING_VENOM) {
-                    const char *eyes = body_part(EYE);
-
-                    if (eyecount(gy.youmonst.data) != 1)
-                        eyes = makeplural(eyes);
-                    /* venom in the eyes */
-                    if (!Blind)
-                        pline_The("venom blinds you.");
-                    else
-                        Your("%s %s.", eyes, vtense(eyes, "sting"));
-                }
-            }
-            if (hitu && singleobj->otyp == EGG) {
-                if (!Stoned && !Stone_resistance
-                    && !(poly_when_stoned(gy.youmonst.data)
-                         && polymon(PM_STONE_GOLEM))) {
-                    make_stoned(5L, (char *) 0, KILLED_BY, "");
-                }
-            }
-            stop_occupation();
-            if (hitu) {
-                if (!tethered_weapon) {
-                    (void) drop_throw(singleobj, hitu, u.ux, u.uy);
-                } else {
-                    /* ready for return journey */
-                    return_flightpath = TRUE;
-                }
-                break;
-            }
         }
 
         forcehit = !rn2(5);

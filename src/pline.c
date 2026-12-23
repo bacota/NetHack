@@ -171,6 +171,8 @@ vpline(const char *line, va_list the_args)
 #endif
     if (program_state.wizkit_wishing)
         return;
+    if (is_hero_leaving())
+        return; /* they are dead */
 
     /* when accessiblemsg is set and a11y.msg_loc is nonzero, use the latter
        to insert a location prefix in front of current message */

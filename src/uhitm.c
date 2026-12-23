@@ -449,12 +449,6 @@ do_attack(struct monst *mtmp)
 {
     struct permonst *mdat = mtmp->data;
 
-    if (hero_of_proxy(mtmp) >= 0) { /* fighting other heroes: not yet */
-        You("stop.  %s is in the way!", Monnam(mtmp));
-        end_running(TRUE);
-        return TRUE;
-    }
-
     /* This section of code provides protection against accidentally
      * hitting peaceful (like '@') and tame (like 'd') monsters.
      * Protection is provided as long as player is not: blind, confused,
@@ -465,7 +459,8 @@ do_attack(struct monst *mtmp)
      * you'll usually just swap places if this is a movement command
      */
     /* Intelligent chaotic weapons (Stormbringer) want blood */
-    if (is_safemon(mtmp) && !svc.context.forcefight) {
+    if (is_safemon(mtmp) && !svc.context.forcefight
+        && hero_of_proxy(mtmp) < 0) { /* heroes don't swap places */
         if (!u_wield_art(ART_STORMBRINGER)) {
             /* There are some additional considerations: this won't work
              * if in a shop or Punished or you miss a random roll or
@@ -4862,6 +4857,8 @@ damageum(
 {
     struct mhitm_data mhm;
 
+    if (hero_of_proxy(mdef) >= 0)
+        return hero_damaged_by_you(mdef, mattk);
     mhm.damage = d((int) mattk->damn, (int) mattk->damd);
     mhm.hitflags = M_ATTK_MISS;
     mhm.permdmg = 0;
@@ -4993,6 +4990,10 @@ gulpum(struct monst *mdef, struct attack *mattk)
                              : u_enfold ? "release"
                                : "expel";
 
+    if (hero_of_proxy(mdef) >= 0) {
+        You("can't engulf %s.", mon_nam(mdef));
+        return M_ATTK_MISS;
+    }
     /* Not totally the same as for real monsters.  Specifically, these
      * don't take multiple moves.  (It's just too hard, for too little
      * result, to program monsters which attack from inside you, which
@@ -5233,7 +5234,9 @@ missum(
         You("miss %s.", mon_nam(mdef));
     else
         You("miss it.");
-    if (!helpless(mdef))
+    if (hero_of_proxy(mdef) >= 0)
+        hero_missed_by_you(mdef);
+    else if (!helpless(mdef))
         wakeup(mdef, TRUE);
 }
 

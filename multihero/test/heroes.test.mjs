@@ -24,19 +24,21 @@ let build;
 before(async () => { build = await buildEngine({ name: 'current' }); });
 
 // run the fuzzer; the engine panics at the first impossible()
-async function fuzz({ heroes, seed, turns }) {
+async function fuzz({ heroes, seed, turns, areMortal = false }) {
     const dir = await makePlayground(build);
     try {
         const file = path.join(dir, 'start');
         await fs.writeFile(file, ['control 3', 'debug', ...ROLES.slice(0, heroes).flatMap((role, i) => [
             `hero ${4 + i}`, `name ${role}`, `role ${role}`, 'option !legacy', 'option !tutorial',
         ])].map((line) => `${line}\n`).join(''));
+        let deaths = 0;
         const child = spawn(path.join(dir, 'nethack'), [`--server=${file}`, '-D', '--debug:fuzzer'], {
             cwd: dir,
             env: {
                 PATH: process.env.PATH, HOME: dir, TERM: 'xterm', TZ: 'UTC', NETHACKDIR: dir,
                 NH_TESTSEED: String(seed), NH_TESTTURNS: String(turns),
                 NH_TESTTRACE: path.join(dir, 'trace'),
+                ...(areMortal ? { NH_TESTDEATHS: '1' } : {}),
             },
             stdio: ['ignore', 'ignore', 'pipe', ...Array(heroes + 1).fill('pipe')],
         });
@@ -52,6 +54,8 @@ async function fuzz({ heroes, seed, turns }) {
                 const message = JSON.parse(line);
                 if (message.type === 'waiting')
                     child.stdio[4 + message.hero].write('\x1b');
+                else if (message.type === 'left')
+                    deaths++;
             }
         });
         const timer = setTimeout(() => child.kill('SIGKILL'), 240_000);
@@ -61,7 +65,8 @@ async function fuzz({ heroes, seed, turns }) {
         clearTimeout(timer);
         const trace = (await fs.readFile(path.join(dir, 'trace'), 'utf8').catch(() => '')).split('\n');
         const panics = await fs.readFile(path.join(dir, 'paniclog'), 'utf8').catch(() => '');
-        return { code, turns: trace.length - 1, problems: (panics + log).trim() };
+        const result = { code, turns: trace.length - 1, problems: (panics + log).trim() };
+        return areMortal ? { ...result, deaths } : result;
     } finally {
         await fs.rm(dir, { recursive: true, force: true });
     }
@@ -74,6 +79,13 @@ describe('fuzzing', { concurrency: Math.max(2, os.availableParallelism() - 2) },
                 const result = await fuzz({ heroes, seed, turns: TURNS });
                 assert.deepEqual(result, { code: 0, turns: TURNS, problems: '' });
             });
+
+    for (let seed = 101; seed <= 100 + SEEDS; seed++)
+        test(`6 heroes who can die, seed ${seed}, ${TURNS} turns`, async () => {
+            const { deaths, ...result } = await fuzz({ heroes: 6, seed, turns: TURNS, areMortal: true });
+            assert.deepEqual(result, { code: 0, turns: TURNS, problems: '' });
+            assert.ok(deaths > 0, 'nobody has died');
+        });
 
     test('six heroes find a place at the start of many games', async () => {
         const seeds = Array.from({ length: 100 }, (_, i) => 1000 + i);
@@ -234,6 +246,42 @@ describe('scenes', { concurrency: true }, () => {
         await back.screen(/Bob the Digger/);
         alice.type('s');
         await back.until(() => turnOf(back) === 1, 'Bob is asked again');
+        await closeAll([alice, back]);
+    });
+
+    test('a player whose hero is gone gets the log, and the others play on', async () => {
+        const { tokens, clients } = await playTwo();
+        const [alice, bob] = clients;
+        alice.type('s');
+        await bob.until(() => turnOf(bob) === 1, 'Bob\'s turn');
+        bob.type('#quit\n');
+        await bob.screen(/Really quit/);
+        bob.type('y');
+        const ended = await bob.message('ended');
+        assert.deepEqual([ended.state, ended.how], ['left', 'quit']);
+        assert.match(ended.log, /Bob the Archeologist's attributes/);
+        assert.doesNotMatch(ended.log, /Alice the Valkyrie's attributes/);
+        const before = turn(alice);
+        for (let i = 0; i < 5; i++)
+            alice.type('s');
+        await alice.until(() => turn(alice) >= before + 3, 'Alice plays on');
+        await bob.close();
+        const back = await Client.open(server.url);
+        back.send({ type: 'join', token: tokens[1], client: 'terminal' });
+        assert.equal((await back.message('ended')).how, 'quit');
+        // and the last one ends the game
+        alice.type('#quit\n');
+        await alice.screen(/Really quit/);
+        alice.type('y');
+        await alice.until(() => {
+            if (alice.messages.some((m) => m.type === 'ended'))
+                return true;
+            alice.type('q');
+            return false;
+        }, 'the end');
+        const last = await alice.message('ended');
+        assert.equal(last.state, 'ended');
+        assert.match(last.log, /Alice the Valkyrie's attributes/);
         await closeAll([alice, back]);
     });
 

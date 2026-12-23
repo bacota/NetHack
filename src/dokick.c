@@ -94,7 +94,8 @@ kickdmg(struct monst *mon, boolean clumsy)
     if (dmg > 0)
         mon->mhp -= dmg;
     if (!DEADMONSTER(mon) && martial() && !bigmonst(mon->data) && !rn2(3)
-        && mon->mcanmove && mon != u.ustuck && !mon->mtrapped) {
+        && mon->mcanmove && mon != u.ustuck && !mon->mtrapped
+        && hero_of_proxy(mon) < 0) {
         /* see if the monster has a place to move into */
         mdx = mon->mx + u.dx;
         mdy = mon->my + u.dy;

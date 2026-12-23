@@ -1403,4 +1403,14 @@ region_safety(void)
 }
 #endif /* !SFCTOOL */
 
+/* the active hero leaves the game */
+void
+regions_forget_hero(void)
+{
+    int i;
+
+    for (i = 0; i < svn.n_regions; ++i)
+        clear_hero_inside(gr.regions[i]);
+}
+
 /*region.c*/

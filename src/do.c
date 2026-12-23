@@ -1540,6 +1540,8 @@ goto_level(
     new_ledger = ledger_no(newlevel);
     if (new_ledger <= 0)
         done(ESCAPED); /* in fact < 0 is impossible */
+    if (is_hero_leaving())
+        return;
 
     /* If you have the amulet and are trying to get out of Gehennom,
      * going up a set of stairs sometimes does some very strange things!
@@ -2082,6 +2084,8 @@ schedule_goto(
     int utotype_flags,
     const char *pre_msg, const char *post_msg)
 {
+    if (is_hero_leaving())
+        return;
     /* UTOTYPE_DEFERRED is used, so UTOTYPE_NONE can trigger deferred_goto() */
     u.utotype = utotype_flags | UTOTYPE_DEFERRED;
     /* destination level */
@@ -2097,6 +2101,8 @@ schedule_goto(
 void
 deferred_goto(void)
 {
+    if (is_hero_leaving())
+        return;
     if (!on_level(&u.uz, &u.utolev)) {
         d_level dest, oldlev;
         int typmask = u.utotype; /* save it; goto_level zeroes u.utotype */

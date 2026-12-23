@@ -183,7 +183,17 @@ struct hero {
     xint16 dunlev_ureached[MAXDUNGEON];
     struct level_memory *memory;
     struct monst proxy;     /* stands on the map while the hero is parked */
+    struct monst placed;    /* the proxy as it was when it was made */
+    struct {                /* what has been done to the proxy since */
+        int hp, levels, frozen, blinded;
+        boolean is_asleep, is_confused, is_stunned;
+    } pending;
+    boolean has_pending;
     boolean is_proxy_placed;
+    boolean is_leaving;     /* done() has been called for them */
+    boolean is_gone;        /* their body has been dealt with too */
+    int how;                /* DIED and so on */
+    char epitaph[BUFSZ];
 };
 
 typedef gbuf_entry (*gbuf_row_ptr)[COLNO]; /* the type of gg.gbuf */
@@ -210,6 +220,10 @@ staticfn void hero_park(struct hero *);
 staticfn void hero_unpark(struct hero *);
 staticfn void proxy_place(struct hero *);
 staticfn void proxy_remove(struct hero *);
+staticfn void proxy_collect(struct hero *);
+staticfn void hero_settle(int, int);
+staticfn void hero_description(char *, int);
+staticfn void hero_leave(void);
 #ifdef NH_TESTSEED
 staticfn void state_spoil(genericptr_t, size_t);
 #endif
@@ -734,6 +748,18 @@ proxy_place(struct hero *hero)
     mon->mpeaceful = 1;
     mon->mspeed = Very_fast ? MFAST : 0;
     mon->mx = u.ux, mon->my = u.uy;
+    hero->placed = *mon;
+    if (hero->has_pending) { /* it hasn't been settled yet */
+        mon->mhp -= hero->pending.hp;
+        mon->m_lev -= hero->pending.levels;
+        if (hero->pending.frozen)
+            mon->mcanmove = 0, mon->mfrozen = hero->pending.frozen;
+        if (hero->pending.blinded)
+            mon->mcansee = 0, mon->mblinded = hero->pending.blinded;
+        mon->msleeping |= hero->pending.is_asleep;
+        mon->mconf |= hero->pending.is_confused;
+        mon->mstun |= hero->pending.is_stunned;
+    }
     light_change_monst(&gy.youmonst, mon);
     /* a swallowed hero is where the engulfer is, which is on the map */
     if (!u.ux || u.uswallow || svl.level.monsters[u.ux][u.uy])
@@ -742,15 +768,199 @@ proxy_place(struct hero *hero)
     hero->is_proxy_placed = TRUE;
 }
 
+/* note what has been done to a proxy, for hero_settle() */
+staticfn void
+proxy_collect(struct hero *hero)
+{
+    struct monst *mon = &hero->proxy, *was = &hero->placed;
+    struct obj *otmp;
+
+    hero->pending.hp = was->mhp - mon->mhp;
+    hero->pending.levels = (int) was->m_lev - (int) mon->m_lev;
+    hero->pending.frozen = mon->mcanmove ? 0 : mon->mfrozen;
+    hero->pending.blinded = mon->mcansee ? 0 : mon->mblinded;
+    hero->pending.is_asleep = mon->msleeping;
+    hero->pending.is_confused = (mon->mconf && !was->mconf);
+    hero->pending.is_stunned = (mon->mstun && !was->mstun);
+    hero->has_pending = (hero->pending.hp || hero->pending.levels
+                         || hero->pending.frozen || hero->pending.blinded
+                         || hero->pending.is_asleep
+                         || hero->pending.is_confused
+                         || hero->pending.is_stunned);
+    /* nothing should be given to a proxy, but don't lose it if it is */
+    while ((otmp = mon->minvent) != 0) {
+        obj_extract_self(otmp);
+        otmp->owornmask = 0L;
+        place_object(otmp, mon->mx, mon->my);
+    }
+    if (mon->mextra)
+        dealloc_mextra(mon);
+}
+
 staticfn void
 proxy_remove(struct hero *hero)
 {
     struct monst *mon = &hero->proxy;
 
+    proxy_collect(hero);
+
     if (hero->is_proxy_placed && svl.level.monsters[mon->mx][mon->my] == mon)
         svl.level.monsters[mon->mx][mon->my] = (struct monst *) 0;
     hero->is_proxy_placed = FALSE;
     light_change_monst(mon, &gy.youmonst);
+}
+
+/* make the next hero after i active who is still in the game, and return
+   their number; -1 if there is none */
+int
+next_hero(int i)
+{
+    while (++i < gh.nheroes)
+        if (!heroes[i].is_gone) {
+            hero_switch(i);
+            return i;
+        }
+    return -1;
+}
+
+boolean
+is_hero_playing(int i)
+{
+    return (!heroes[i].is_leaving && !heroes[i].is_gone);
+}
+
+int
+heroes_playing(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        n += is_hero_playing(i);
+    return n;
+}
+
+/* has the active hero died, or left in another way, during this action?
+   They get no more messages, and all prompts are cancelled. */
+boolean
+is_hero_leaving(void)
+{
+    return heroes[gh.active_hero].is_leaving;
+}
+
+/* done() has taken leave of the active hero; the rest waits */
+void
+hero_is_done(int how, const char *epitaph)
+{
+    struct hero *hero = &heroes[gh.active_hero];
+
+    hero->is_leaving = TRUE;
+    hero->how = how;
+    (void) strncpy(hero->epitaph, epitaph, sizeof hero->epitaph - 1);
+    u.uinvulnerable = TRUE;
+    u.uhp = 1;
+    if (Upolyd)
+        u.mh = 1;
+    u.utotype = UTOTYPE_NONE;
+    go.occupation = 0;
+    gm.multi = 0;
+    ga.afternmv = 0;
+    svc.context.move = 1;
+}
+
+/* the active hero, who is leaving, disappears from the game, and what stays
+   behind is put on the map */
+staticfn void
+hero_leave(void)
+{
+    struct hero *hero = &heroes[gh.active_hero];
+    struct monst *mtmp;
+    struct obj *otmp, *statue = 0;
+    int how = hero->how;
+    coordxy x, y;
+
+    if (u.ustuck)
+        unstuck(u.ustuck);
+    u.uswallow = 0;
+    if (Punished)
+        unpunish();
+    if (u.usteed)
+        dismount_steed(DISMOUNT_BONES);
+    for (otmp = gi.invent; otmp; otmp = otmp->nobj)
+        if (otmp->otyp == LEASH && otmp->leashmon)
+            o_unleash(otmp);
+    if (paybill((how == ESCAPED) ? -1 : (how != QUIT), TRUE))
+        finish_paybill();
+    paygd(TRUE);
+    /* pets lose interest in people */
+    for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)
+        if (mtmp->mtame && has_edog(mtmp)
+            && EDOG(mtmp)->owner == gh.active_hero)
+            mtmp->mtame = 0;
+    if (emits_light(gy.youmonst.data))
+        del_light_source(LS_MONSTER, monst_to_any(&gy.youmonst));
+    regions_forget_hero();
+
+    x = u.ux, y = u.uy;
+    if (how == ESCAPED || how == ASCENDED) {
+        while (gi.invent)
+            useupall(gi.invent);
+    } else {
+        mtmp = (struct monst *) 0;
+        if (u.ugrave_arise == LEAVESTATUE) {
+            statue = mk_named_object(STATUE, &mons[u.umonnum], x, y,
+                                     svp.plname);
+        } else if (ismnum(u.ugrave_arise)) {
+            gi.in_mklev = TRUE; /* on the hero's own place */
+            mtmp = makemon(&mons[u.ugrave_arise], x, y, NO_MINVENT);
+            gi.in_mklev = FALSE;
+            if (mtmp)
+                mtmp = christen_monst(mtmp, svp.plname);
+        } else if (u.ugrave_arise == NON_PM && how < GENOCIDED
+                   && !(svm.mvitals[u.umonnum].mvflags & G_NOCORPSE)) {
+            (void) mk_named_object(CORPSE,
+                                   &mons[!Upolyd ? gu.urace.mnum
+                                                 : u.umonnum],
+                                   x, y, svp.plname);
+            if (!IS_GRAVE(levl[x][y].typ)) {
+                make_grave(x, y, hero->epitaph);
+                if (IS_GRAVE(levl[x][y].typ))
+                    levl[x][y].emptygrave = 1;
+            }
+        }
+        drop_upon_death(mtmp, statue, x, y);
+        if (mtmp)
+            m_dowear(mtmp, TRUE);
+    }
+    u.ux = u.uy = 0;
+    u.umovement = 0;
+    hero->is_leaving = FALSE;
+    hero->is_gone = TRUE;
+    newsym(x, y);
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        herosrv_left(how);
+#endif
+}
+
+/* Between the actions of heroes and monsters: heroes who have died leave
+   the game.  Somebody else is active afterwards if the active hero has. */
+void
+heroes_safe_point(void)
+{
+    int i, was_active = gh.active_hero;
+
+    if (gh.nheroes == 1)
+        return;
+    heroes_settle();
+    for (i = 0; i < gh.nheroes; ++i)
+        if (heroes[i].is_leaving) {
+            hero_switch(i);
+            hero_leave();
+        }
+    if (heroes[was_active].is_gone)
+        (void) next_hero(-1);
+    else
+        hero_switch(was_active);
 }
 
 /* which hero a monster on the map stands for; -1: it's a real monster */
@@ -763,6 +973,15 @@ hero_of_proxy(const struct monst *mon)
         if (mon == &heroes[i].proxy)
             return i;
     return -1;
+}
+
+/* is a monster the active hero's pet?  Those of others are just peaceful. */
+boolean
+is_own_pet(const struct monst *mon)
+{
+    return (mon->mtame
+            && (gh.nheroes == 1 || !has_edog(mon)
+                || EDOG(mon)->owner == gh.active_hero));
 }
 
 /* which hero rides a monster; -1: none */
@@ -897,7 +1116,10 @@ heroes_sanity_check(void)
         struct you *you = &HERO(i, struct you, u);
         const struct monst *mon = &heroes[i].proxy;
 
-        if (i == gh.active_hero) {
+        if (heroes[i].is_gone) {
+            if (heroes[i].is_proxy_placed)
+                impossible("hero %d has gone but has a proxy", i);
+        } else if (i == gh.active_hero) {
             if (heroes[i].is_proxy_placed)
                 impossible("active hero %d has a proxy", i);
         } else if (!you->uswallow && !heroes[i].is_proxy_placed) {
@@ -1018,19 +1240,22 @@ choose_hero(struct monst *mtmp)
         if (you->ustuck == mtmp || you->usteed == mtmp)
             return i;
     }
-    if (mtmp->mtame && has_edog(mtmp) && EDOG(mtmp)->owner < gh.nheroes)
+    if (mtmp->mtame && has_edog(mtmp) && EDOG(mtmp)->owner < gh.nheroes
+        && is_hero_playing(EDOG(mtmp)->owner))
         return EDOG(mtmp)->owner;
     /* the nearest one it can see, otherwise the nearest */
     for (i = 0; i < gh.nheroes; ++i) {
         struct you *you = &HERO(i, struct you, u);
 
+        if (!is_hero_playing(i))
+            continue;
         dist = dist2(mtmp->mx, mtmp->my, you->ux, you->uy);
         sees = m_cansee(mtmp, you->ux, you->uy);
         if (best < 0 || (sees && !best_sees)
             || (sees == best_sees && dist < best_dist))
             best = i, best_dist = dist, best_sees = sees;
     }
-    return best;
+    return (best < 0) ? gh.active_hero : best;
 }
 
 /* draw the other heroes, if the active one sees or senses them */
@@ -1050,7 +1275,7 @@ heroes_newsym(void)
 void
 heroes_refresh(void)
 {
-    int h, was_active = gh.active_hero;
+    int h, glyph, was_active = gh.active_hero;
     coordxy x, y;
 
     if (gh.nheroes == 1)
@@ -1059,11 +1284,13 @@ heroes_refresh(void)
         gv.vision_full_recalc = 1; /* walls and doors may have changed */
         vision_recalc(0);
         for (x = 1; x < COLNO; ++x)
-            for (y = 0; y < ROWNO; ++y)
+            for (y = 0; y < ROWNO; ++y) {
+                glyph = glyph_at(x, y); /* the macros use it many times */
                 /* a monster that was only sensed may have moved on */
-                if (cansee(x, y) || glyph_is_monster(glyph_at(x, y))
-                    || glyph_is_warning(glyph_at(x, y)))
+                if (cansee(x, y) || glyph_is_monster(glyph)
+                    || glyph_is_warning(glyph))
                     newsym(x, y);
+            }
         see_monsters();
         if (disp.botl || disp.botlx)
             bot();
@@ -1100,6 +1327,363 @@ hero_switch(int i)
     gh.active_hero = i;
     proxy_remove(&heroes[i]);
     hero_unpark(&heroes[i]);
+    if (heroes[i].proxy.mx /* 0: about to be moved, see mnearto() */
+        && (heroes[i].proxy.mx != heroes[i].placed.mx
+            || heroes[i].proxy.my != heroes[i].placed.my)) {
+        /* somebody has pushed the proxy */
+        u_on_newpos(heroes[i].proxy.mx, heroes[i].proxy.my);
+        gv.vision_full_recalc = 1;
+    }
+}
+
+void
+hero_visit(struct hero_visit *visit, int i)
+{
+    visit->from = gh.active_hero;
+    visit->was_moving = svc.context.mon_moving;
+    visit->was_bhitpos = gb.bhitpos;
+    visit->was_notonhead = gn.notonhead;
+    hero_switch(i);
+    /* it isn't this hero's own doing */
+    svc.context.mon_moving = TRUE;
+}
+
+void
+hero_visit_end(struct hero_visit *visit)
+{
+    hero_switch(visit->from);
+    svc.context.mon_moving = visit->was_moving;
+    gb.bhitpos = visit->was_bhitpos;
+    gn.notonhead = visit->was_notonhead;
+}
+
+/* the hero who is responsible for what happens now; Null: a monster or
+   nobody */
+struct monst *
+hero_visitor(struct hero_visit *visit)
+{
+    return (visit->was_moving || visit->from == gh.active_hero)
+           ? (struct monst *) 0 : &heroes[visit->from].proxy;
+}
+
+/* apply what has been done to a parked hero's proxy to the hero */
+staticfn void
+hero_settle(int i, int how)
+{
+    struct hero_visit visit;
+    struct monst *by;
+    char knam[BUFSZ];
+    int hp, levels, frozen, blinded;
+    boolean is_asleep, is_confused, is_stunned;
+
+    hero_visit(&visit, i);
+    hp = heroes[i].pending.hp, levels = heroes[i].pending.levels;
+    frozen = heroes[i].pending.frozen, blinded = heroes[i].pending.blinded;
+    is_asleep = heroes[i].pending.is_asleep;
+    is_confused = heroes[i].pending.is_confused;
+    is_stunned = heroes[i].pending.is_stunned;
+    heroes[i].has_pending = FALSE;
+
+    if (!is_hero_leaving()) {
+        stop_occupation();
+        by = hero_visitor(&visit);
+        if (by) {
+            hero_description(knam, visit.from);
+            if (hp > 0)
+                pline("%s hits you%s", Monnam(by), exclam(hp));
+        } else {
+            Strcpy(knam, "accident");
+        }
+        if (hp > 0 && how == STONING) {
+            urgent_pline("You turn to stone...");
+            svk.killer.format = by ? KILLED_BY : KILLED_BY_AN;
+            Strcpy(svk.killer.name, knam);
+            done(STONING);
+        } else if (hp) {
+            losehp(hp, knam, by ? KILLED_BY : KILLED_BY_AN);
+        }
+        if (levels > 0 && !is_hero_leaving())
+            losexp("life drainage");
+    }
+    if (!is_hero_leaving()) {
+        if (blinded && can_blnd((struct monst *) 0, &gy.youmonst, AT_BOOM,
+                                (struct obj *) 0)) {
+            You("are blinded!");
+            make_blinded(BlindedTimeout + (long) blinded, FALSE);
+        }
+        if (is_confused)
+            make_confused((HConfusion & TIMEOUT) + (long) rn1(8, 3), TRUE);
+        if (is_stunned)
+            make_stunned((HStun & TIMEOUT) + (long) rn1(5, 2), TRUE);
+        if (is_asleep || frozen) {
+            You(is_asleep ? "fall asleep." : "can't move!");
+            if (!frozen)
+                frozen = rnd(10);
+            if (is_asleep) {
+                fall_asleep(-frozen, TRUE);
+            } else if (gm.multi >= 0) {
+                nomul(-frozen);
+                gm.multi_reason = "paralyzed";
+                gn.nomovemsg = You_can_move_again;
+            }
+        }
+    }
+    hero_visit_end(&visit);
+}
+
+/* after an action or a monster's move */
+void
+heroes_settle(void)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        if (heroes[i].is_gone)
+            continue;
+        if (i != gh.active_hero)
+            proxy_collect(&heroes[i]);
+        if (heroes[i].has_pending) {
+            if (i != gh.active_hero) {
+                hero_settle(i, DIED);
+            } else { /* it must have been a monster, or nobody */
+                hero_switch((i == 0) ? 1 : 0);
+                hero_settle(i, DIED);
+                hero_switch(i);
+            }
+        }
+    }
+}
+
+/* "Alice the Valkyrie", for tombstones (which can't have a comma) */
+staticfn void
+hero_description(char *buf, int i)
+{
+    const struct Role *role = &HERO(i, struct Role, gu.urole);
+    boolean isfemale = HERO(i, struct flag, flags).female;
+
+    Sprintf(buf, "%s the %s", &HERO(i, char, svp.plname[0]),
+            (isfemale && role->name.f) ? role->name.f : role->name.m);
+}
+
+/* A monster function is about to kill 'mon', which is a hero.  Afterwards
+   their life may have been saved, or they are leaving; the proxy stays on
+   the map in both cases, and looks alive. */
+void
+hero_struck_down(struct monst *mon, int how)
+{
+    int i = hero_of_proxy(mon);
+
+    if (mon->mhp > 0)
+        mon->mhp = 0;
+    hero_settle(i, how);
+}
+
+/* the active hero kills another one */
+void
+hero_killed_by_you(struct monst *mon, boolean nomsg)
+{
+    int i = hero_of_proxy(mon), exper = experience(mon, 0),
+        how = gs.stoned ? STONING : DIED;
+    boolean was_playing = is_hero_playing(i);
+
+    gs.stoned = FALSE;
+    hero_struck_down(mon, how);
+    if (!was_playing)
+        return;
+    if (is_hero_playing(i)) {
+        if (!nomsg)
+            pline("%s is still alive!", Monnam(mon));
+        return;
+    }
+    if (!nomsg)
+        You("kill %s!", mon_nam(mon));
+    if (!u.uconduct.killer++)
+        livelog_printf(LL_CONDUCT, "killed for the first time");
+    more_experienced(exper, 0);
+    newexplevel();
+}
+
+/* the active hero misses another one */
+void
+hero_missed_by_you(struct monst *mon)
+{
+    struct hero_visit visit;
+
+    hero_visit(&visit, hero_of_proxy(mon));
+    pline("%s misses you.", Monnam(&heroes[visit.from].proxy));
+    stop_occupation();
+    hero_visit_end(&visit);
+}
+
+/* The active hero, who is polymorphed, hits another one with one of the
+   attacks of monsters.  For the other hero that is the same as an attack by
+   a monster.  Returns M_ATTK_xxx. */
+int
+hero_damaged_by_you(struct monst *mon, struct attack *mattk)
+{
+    struct hero_visit visit;
+    struct attack attk = *mattk;
+    int i = hero_of_proxy(mon), exper = experience(mon, 0);
+    boolean was_playing = is_hero_playing(i);
+
+    switch (attk.adtyp) {
+    case AD_STCK: /* holding on */
+    case AD_WRAP:
+    case AD_DGST:
+    case AD_SGLD: /* taking away */
+    case AD_SITM:
+    case AD_SEDU:
+    case AD_SSEX:
+    case AD_SAMU:
+    case AD_DRIN: /* needs a monster that eats */
+        attk.adtyp = AD_PHYS;
+        break;
+    default:
+        break;
+    }
+    if (is_hero_playing(i)) {
+        hero_visit(&visit, i);
+        svc.context.mon_moving = visit.was_moving;
+        (void) hitmu(&heroes[visit.from].proxy, &attk);
+        hero_visit_end(&visit);
+    }
+    if (was_playing && !is_hero_playing(i)) {
+        You("kill %s!", mon_nam(mon));
+        if (!u.uconduct.killer++)
+            livelog_printf(LL_CONDUCT, "killed for the first time");
+        more_experienced(exper, 0);
+        newexplevel();
+        return M_ATTK_DEF_DIED;
+    }
+    return M_ATTK_HIT;
+}
+
+/* a monster function wants to move a hero to somewhere else */
+void
+hero_moved_away(struct monst *mon)
+{
+    struct hero_visit visit;
+
+    hero_visit(&visit, hero_of_proxy(mon));
+    if (!u.uswallow && !is_hero_leaving())
+        (void) safe_teleds(TELEDS_TELEPORT);
+    hero_visit_end(&visit);
+}
+
+/* the active hero, or an engulfer's victim's wand, zaps another one */
+void
+hero_zapped(struct monst *mon, struct obj *obj)
+{
+    struct hero_visit visit;
+    struct monst *by;
+    char knam[BUFSZ];
+    int i = hero_of_proxy(mon), damage = 0, otyp = obj->otyp;
+    boolean was_known, is_learned = FALSE,
+            isspell = (obj->oclass == SPBOOK_CLASS);
+
+    if (!is_hero_playing(i))
+        return;
+    if (otyp == WAN_PROBING) {
+        pline("Probing...");
+        mstatusline(mon);
+        mon->minvent = HERO(i, struct obj *, gi.invent);
+        (void) display_minventory(mon, MINV_ALL | MINV_NOLET | PICK_NONE,
+                                  (char *) 0);
+        mon->minvent = (struct obj *) 0;
+        learnwand(obj);
+        return;
+    }
+    if (otyp == WAN_STRIKING || otyp == SPE_FORCE_BOLT) {
+        damage = d(2, 12);
+        if (Role_if(PM_KNIGHT) && u.uhave.questart)
+            damage *= 2;
+        if (isspell)
+            damage = spell_damage_bonus(damage);
+    }
+    hero_visit(&visit, i);
+    by = hero_visitor(&visit);
+    was_known = objects[otyp].oc_name_known;
+    stop_occupation();
+    switch (otyp) {
+    case WAN_STRIKING:
+    case SPE_FORCE_BOLT:
+        if (Antimagic) {
+            shieldeff(u.ux, u.uy);
+            pline("Boing!");
+        } else if (rnd(20) < 10 + u.uac) {
+            pline_The("%s hits you!", isspell ? "force bolt" : "wand");
+            if (Half_spell_damage)
+                damage = (damage + 1) / 2;
+            hero_description(knam, visit.from);
+            losehp(damage, by ? knam : "wand", by ? KILLED_BY : KILLED_BY_AN);
+        } else {
+            pline_The("%s misses you.", isspell ? "force bolt" : "wand");
+        }
+        is_learned = TRUE;
+        break;
+    case WAN_CANCELLATION:
+    case SPE_CANCELLATION:
+        (void) cancel_monst(&gy.youmonst, obj, FALSE, TRUE, FALSE);
+        break;
+    default:
+        damage = zapyourself(obj, FALSE);
+        if (damage) {
+            hero_description(knam, visit.from);
+            losehp(damage, by ? knam : "wand", by ? KILLED_BY : KILLED_BY_AN);
+        }
+        if (!was_known && objects[otyp].oc_name_known)
+            is_learned = TRUE;
+        break;
+    }
+    hero_visit_end(&visit);
+    if (is_learned)
+        learnwand(obj);
+    if (!is_hero_playing(i)) {
+        You("kill %s!", mon_nam(mon));
+        more_experienced(experience(mon, 0), 0);
+        newexplevel();
+    }
+}
+
+/* show the other heroes to the active one, who is detecting monsters */
+void
+heroes_detect(int mclass)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (i != gh.active_hero && heroes[i].is_proxy_placed
+            && (!mclass || heroes[i].proxy.data->mlet == mclass))
+            map_monst(&heroes[i].proxy, TRUE);
+}
+
+/* the active hero has wiped out a kind of creature; other heroes may have
+   been of that kind */
+void
+heroes_genocided(void)
+{
+    int i, was_active = gh.active_hero;
+    struct hero_visit visit;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        if (i == was_active || !is_hero_playing(i))
+            continue;
+        hero_visit(&visit, i);
+        if (ugenocided()) {
+            if (Upolyd) {
+                delayed_killer(POLYMORPH, KILLED_BY_AN, "scroll of genocide");
+                You_feel("%s inside.", udeadinside());
+            } else {
+                svk.killer.format = KILLED_BY_AN;
+                Strcpy(svk.killer.name, "scroll of genocide");
+                done(GENOCIDED);
+            }
+        }
+        if (Upolyd && !is_hero_leaving()
+            && (svm.mvitals[u.umonnum].mvflags & G_GENOD))
+            rehumanize();
+        hero_visit_end(&visit);
+    }
 }
 
 #ifdef NH_TESTSEED

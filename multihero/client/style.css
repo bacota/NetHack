@@ -99,3 +99,10 @@ kbd, code {
     align-items: center;
     justify-content: center;
 }
+
+#log {
+    flex: none;
+    max-height: 60%;
+    overflow: auto;
+    padding: 0.4rem 0.6rem;
+}

@@ -494,8 +494,17 @@ mon_adjust_speed(
     boolean give_msg = !gi.in_mklev, petrify = FALSE;
     unsigned int oldspeed = mon->mspeed;
 
-    if (is_hero_spared(mon))
+    if (hero_of_proxy(mon) >= 0) {
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        if (adjust < 0)
+            u_slow_down();
+        else if (adjust > 0)
+            speed_up((long) rn1(25, 50));
+        hero_visit_end(&visit);
         return;
+    }
     switch (adjust) {
     case 2:
         mon->permspeed = MFAST;
@@ -722,6 +731,8 @@ find_mac(struct monst *mon)
     int base = mon->data->ac;
     long mwflags = mon->misc_worn_check;
 
+    if (hero_of_proxy(mon) >= 0)
+        return HERO(hero_of_proxy(mon), struct you, u).uac;
     for (obj = mon->minvent; obj; obj = obj->nobj) {
         if (obj->owornmask & mwflags) {
             if (obj->otyp == AMULET_OF_GUARDING)
@@ -1114,6 +1125,13 @@ clear_bypasses(void)
         uball->bypass = 0;
     if (uchain)
         uchain->bypass = 0;
+    if (gh.nheroes > 1) {
+        int i;
+
+        for (i = 0; i < gh.nheroes; ++i)
+            if (i != gh.active_hero)
+                clear_bypass(HERO(i, struct obj *, gi.invent));
+    }
 
     svc.context.bypasses = FALSE;
 }

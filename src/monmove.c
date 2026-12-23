@@ -467,7 +467,7 @@ monflee(
     boolean fleemsg)
 {
     /* shouldn't happen; maybe warrants impossible()? */
-    if (DEADMONSTER(mtmp))
+    if (DEADMONSTER(mtmp) || hero_of_proxy(mtmp) >= 0)
         return;
 
     if (mtmp == u.ustuck)

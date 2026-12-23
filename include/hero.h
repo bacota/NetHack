@@ -25,11 +25,19 @@ typedef void (*hero_state_fn)(genericptr_t, size_t);
 #define HERO(i, type, var) \
     (*(type *) hero_state_ptr(i, (genericptr_t) &(var)))
 
-/* for something that is done for every hero, in order; leaves the last one
-   active, so hero_switch() back afterwards.  With one hero it does nothing
-   but run the statement once. */
+/* something happens to another hero during the turn of the active one or of
+   a monster: hero_visit() makes them active, and hero_visit_end() goes back */
+struct hero_visit {
+    int from;
+    boolean was_moving, was_notonhead;
+    coord was_bhitpos;
+};
+
+/* for something that is done for every hero still in the game, in order;
+   leaves the last one active, so hero_switch() back afterwards.  With one
+   hero it does nothing but run the statement once. */
 #define for_each_hero(i) \
-    for ((i) = 0; (i) < gh.nheroes && (hero_switch(i), TRUE); ++(i))
+    for ((i) = next_hero(-1); (i) >= 0; (i) = next_hero(i))
 
 /* is this the game of a server?  See sys/unix/herosrv.c */
 #ifndef HERO_SERVER

@@ -1219,8 +1219,11 @@ m_calcdistress(struct monst *mtmp)
 boolean
 movemon_singlemon(struct monst *mtmp)
 {
-    if (gh.nheroes > 1 && !DEADMONSTER(mtmp) && !mon_offmap(mtmp))
-        hero_switch(choose_hero(mtmp));
+    if (gh.nheroes > 1) {
+        heroes_safe_point(); /* after the previous monster's move */
+        if (!DEADMONSTER(mtmp) && !mon_offmap(mtmp))
+            hero_switch(choose_hero(mtmp));
+    }
 
     /* end monster movement early if hero is flagged to leave the level */
     if (u.utotype
@@ -1342,6 +1345,7 @@ movemon(void)
     gs.somebody_can_move = FALSE;
 
     iter_mons_safe(movemon_singlemon);
+    heroes_safe_point();
 
     if (any_light_source())
         gv.vision_full_recalc = 1; /* in case a mon moved w/ a light source */
@@ -3127,8 +3131,10 @@ mondead(struct monst *mtmp)
     struct permonst *mptr;
     boolean be_sad;
     int mndx;
-    if (is_hero_spared(mtmp))
+    if (hero_of_proxy(mtmp) >= 0) {
+        hero_struck_down(mtmp, DIED);
         return;
+    }
 
 
     /* potential pet message; always clear global flag */
@@ -3340,8 +3346,10 @@ monstone(struct monst *mdef)
     coordxy x = mdef->mx, y = mdef->my;
     boolean wasinside = FALSE;
 
-    if (is_hero_spared(mdef))
+    if (hero_of_proxy(mdef) >= 0) {
+        hero_struck_down(mdef, STONING);
         return;
+    }
     /* vampshifter reverts to vampire;
        3.6.3: also used to unshift shape-changed sandestin */
     if (!vamp_stone(mdef))
@@ -3478,6 +3486,8 @@ set_ustuck(struct monst *mtmp)
                        mon_nam(mtmp), mdistu(mtmp));
     }
 
+    if (mtmp && hero_of_proxy(mtmp) >= 0)
+        mtmp = (struct monst *) 0; /* heroes don't hold each other */
     disp.botl = TRUE;
     u.ustuck = mtmp;
     if (u.ustuck_mid)
@@ -3559,6 +3569,13 @@ xkilled(
             nomsg = (xkill_flags & XKILL_NOMSG) != 0,
             nocorpse = (xkill_flags & XKILL_NOCORPSE) != 0,
             noconduct = (xkill_flags & XKILL_NOCONDUCT) != 0;
+
+    if (hero_of_proxy(mtmp) >= 0) {
+        hero_killed_by_you(mtmp, nomsg);
+        return;
+    }
+    if (gh.nheroes > 1) /* it was worked out for whoever was active then */
+        set_malign(mtmp);
 
     /* potential pet message; always clear global flag */
     be_sad = iflags.sad_feeling;
@@ -3730,7 +3747,7 @@ xkilled(
         if (Blind && !Blind_telepat)
             see_monsters(); /* Can't sense monsters any more. */
     }
-    if ((mtmp->mpeaceful && !rn2(2)) || mtmp->mtame)
+    if ((mtmp->mpeaceful && !rn2(2)) || is_own_pet(mtmp))
         change_luck(-1);
     if (is_unicorn(mdat) && sgn(u.ualign.type) == sgn(mdat->maligntyp)) {
         change_luck(-5);
@@ -3769,7 +3786,7 @@ xkilled(
             u.ublessed = 0;
         if (mdat->maligntyp == A_NONE)
             adjalign((int) (ALIGNLIM / 4)); /* BIG bonus */
-    } else if (mtmp->mtame) {
+    } else if (is_own_pet(mtmp)) {
         adjalign(-15); /* bad!! */
         /* your god is mighty displeased... */
         if (!Hallucination) {
@@ -4026,8 +4043,11 @@ mnexto(struct monst *mtmp, unsigned int rlocflags)
 {
     coord mm;
 
-    if (is_hero_spared(mtmp))
+    if (hero_of_proxy(mtmp) >= 0) { /* pull another hero towards you */
+        if (enexto(&mm, u.ux, u.uy, mtmp->data))
+            rloc_to(mtmp, mm.x, mm.y);
         return;
+    }
     if (mtmp == u.usteed) {
         /* Keep your steed in sync with you instead */
         mtmp->mx = u.ux;
@@ -4337,6 +4357,8 @@ peacefuls_respond(struct monst *mtmp)
 void
 setmangry(struct monst *mtmp, boolean via_attack)
 {
+    if (hero_of_proxy(mtmp) >= 0)
+        return;
     if (via_attack && sengr_at("Elbereth", u.ux, u.uy, TRUE)
         /* only hypocritical if monster is vulnerable to Elbereth (or
            peaceful--not vulnerable but attacking it is hypocritical) */
@@ -4407,6 +4429,8 @@ wakeup(struct monst *mtmp, boolean via_attack)
 {
     boolean was_sleeping = mtmp->msleeping;
 
+    if (hero_of_proxy(mtmp) >= 0)
+        return;
     wake_msg(mtmp, via_attack);
     mtmp->msleeping = 0;
     if (M_AP_TYPE(mtmp) != M_AP_NOTHING) {
@@ -5364,8 +5388,15 @@ newcham(
     struct permonst *olddata = mtmp->data;
     char *p, oldname[BUFSZ], l_oldname[BUFSZ];
 
-    if (is_hero_spared(mtmp))
-        return 0;
+    if (hero_of_proxy(mtmp) >= 0) {
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mtmp));
+        if (!Unchanging && !is_hero_leaving())
+            polyself(POLY_NOFLAGS);
+        hero_visit_end(&visit);
+        return 1;
+    }
     /* Riders are immune to polymorph and green slime
        (but apparent Rider might actually be a doppelganger) */
     if (mtmp->cham == NON_PM) { /* not a shapechanger */

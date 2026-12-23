@@ -94,6 +94,15 @@ defended(struct monst *mon, int adtyp)
     int mndx;
     boolean is_you = (mon == &gy.youmonst);
 
+    if (hero_of_proxy(mon) >= 0) { /* another hero */
+        struct hero_visit visit;
+        boolean res;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        res = defended(&gy.youmonst, adtyp);
+        hero_visit_end(&visit);
+        return res;
+    }
     /* is 'mon' wielding an artifact that protects against 'adtyp'? */
     o = is_you ? uwep : MON_WEP(mon);
     if (o && o->oartifact && defends(adtyp, o))
@@ -133,6 +142,15 @@ Resists_Elem(struct monst *mon, int propindx)
     boolean is_you = (mon == &gy.youmonst);
     int u_resist = 0, damgtype = 0, rsstmask = 0;
 
+    if (hero_of_proxy(mon) >= 0) { /* another hero */
+        struct hero_visit visit;
+        boolean res;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        res = Resists_Elem(&gy.youmonst, propindx);
+        hero_visit_end(&visit);
+        return res;
+    }
     /*
      * Main damage/resistance types, mostly matching dragon breath values.
      *  propindx = property index, fire (1), cold, (2) through stone (8);
@@ -219,6 +237,15 @@ resists_magm(struct monst *mon)
     long slotmask;
     struct obj *o;
 
+    if (hero_of_proxy(mon) >= 0) { /* another hero */
+        struct hero_visit visit;
+        boolean res;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        res = resists_magm(&gy.youmonst);
+        hero_visit_end(&visit);
+        return res;
+    }
     /* as of 3.2.0:  gray dragons, Angels, Oracle, Yeenoghu */
     if (dmgtype(ptr, AD_MAGM) || ptr == &mons[PM_BABY_GRAY_DRAGON]
         || dmgtype(ptr, AD_RBRE)) /* Chromatic Dragon */
@@ -250,6 +277,15 @@ resists_blnd(struct monst *mon)
     struct permonst *ptr = mon->data;
     boolean is_you = (mon == &gy.youmonst);
 
+    if (hero_of_proxy(mon) >= 0) { /* another hero */
+        struct hero_visit visit;
+        boolean res;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        res = resists_blnd(&gy.youmonst);
+        hero_visit_end(&visit);
+        return res;
+    }
     if (is_you ? (Blind || Unaware)
                : (mon->mblinded || !mon->mcansee || !haseyes(ptr)
                   || mon->msleeping || timed_sleep(mon)))

@@ -25,7 +25,6 @@ staticfn boolean unconstrain_map(void);
 staticfn void reconstrain_map(void);
 staticfn void map_redisplay(void);
 staticfn void browse_map(unsigned, const char *);
-staticfn void map_monst(struct monst *, boolean);
 staticfn void observe_recursively(struct obj *);
 staticfn boolean check_map_spot(coordxy, coordxy, char, unsigned);
 staticfn boolean clear_stale_map(char, unsigned);
@@ -118,7 +117,7 @@ browse_map(unsigned ter_typ, const char *ter_explain)
 }
 
 /* extracted from monster_detection() so can be shared by do_vicinity_map() */
-staticfn void
+void
 map_monst(struct monst *mtmp, boolean showtail)
 {
     int glyph = (monsym(mtmp->data) == ' ')
@@ -813,6 +812,8 @@ monster_detect(struct obj *otmp, /* detecting object (if any) */
         break; /* no need for full count, just 1 or more vs 0 */
     }
 
+    if (heroes_playing() > 1)
+        ++mcnt;
     if (!mcnt) {
         if (otmp)
             strange_feeling(otmp, Hallucination
@@ -839,6 +840,7 @@ monster_detect(struct obj *otmp, /* detecting object (if any) */
                 woken = TRUE;
             }
         }
+        heroes_detect(mclass);
         if (!swallowed)
             display_self();
         You("sense the presence of monsters.");

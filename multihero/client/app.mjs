@@ -88,6 +88,13 @@ function showPlaces() {
     }));
 }
 
+const FATES = {
+    died: 'Your hero has died.',
+    quit: 'Your hero has given up.',
+    escaped: 'Your hero has escaped from the dungeon.',
+    ascended: 'Your hero has ascended.',
+};
+
 const onMessage = {
     created({ tokens }) {
         const [own, ...others] = tokens;
@@ -121,16 +128,21 @@ const onMessage = {
         }
     },
     waiting({ place }) {
+        if (isOver)
+            return;             // it's among the others now
         $('status').textContent = place === ownPlace ? 'Your turn'
             : `Waiting for ${places[place]?.hero?.name ?? 'another player'}`;
     },
-    ended({ state }) {
+    ended({ state, how, log = '' }) {
         isOver = true;
         showTerminal();
         $('status').textContent = {
             saved: 'The game is saved. Reload the page to go on.',
             crashed: 'The game has crashed.',
+            left: `${FATES[how] ?? 'Your hero has left the game.'} The others play on.`,
         }[state] ?? 'The game is over.';
+        $('log').hidden = !log;
+        $('log-text').textContent = log;
     },
     chat() {},
     error({ text }) {

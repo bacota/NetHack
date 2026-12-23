@@ -361,7 +361,7 @@ can_make_bones(void)
 {
     struct trap *ttmp;
 
-    if (!flags.bones)
+    if (!flags.bones || gh.nheroes > 1)
         return FALSE;
     if (ledger_no(&u.uz) <= 0 || ledger_no(&u.uz) > maxledgerno())
         return FALSE;

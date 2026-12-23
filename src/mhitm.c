@@ -307,6 +307,18 @@ mattackm(
 
     if (!magr || !mdef)
         return M_ATTK_MISS; /* mike@genat */
+    if (hero_of_proxy(mdef) >= 0) { /* a monster attacks a hero */
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mdef));
+        i = 0;
+        if (!is_hero_leaving()) {
+            set_apparxy(magr);
+            i = mattacku(magr);
+        }
+        hero_visit_end(&visit);
+        return i ? M_ATTK_AGR_DIED : M_ATTK_HIT;
+    }
     if (helpless(magr))
         return M_ATTK_MISS;
     pa = magr->data;
@@ -1223,6 +1235,22 @@ paralyze_monst(struct monst *mon, int amt)
 int
 sleep_monst(struct monst *mon, int amt, int how)
 {
+    if (hero_of_proxy(mon) >= 0) {
+        struct hero_visit visit;
+        boolean res = FALSE;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        if (Sleep_resistance) {
+            shieldeff(u.ux, u.uy);
+            You("don't feel sleepy.");
+        } else if (gm.multi >= 0 && !is_hero_leaving()) {
+            You("fall asleep!");
+            fall_asleep(-max(amt, 1), TRUE);
+            res = TRUE;
+        }
+        hero_visit_end(&visit);
+        return res;
+    }
     /* reveal mimic unless already asleep or paralyzed (won't be 'busy') */
     if (how >= 0 && !mon->msleeping && !mon->mfrozen
         && mon->data->mlet == S_MIMIC && (M_AP_TYPE(mon) == M_AP_FURNITURE

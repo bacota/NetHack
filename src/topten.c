@@ -164,6 +164,8 @@ formatkiller(
 staticfn void
 topten_print(const char *x)
 {
+    if (heroes_playing() > 1)
+        return; /* the others play on */
     if (gt.toptenwin == WIN_ERR)
         raw_print(x);
     else
@@ -173,6 +175,8 @@ topten_print(const char *x)
 staticfn void
 topten_print_bold(const char *x)
 {
+    if (heroes_playing() > 1)
+        return; /* the others play on */
     if (gt.toptenwin == WIN_ERR)
         raw_print_bold(x);
     else

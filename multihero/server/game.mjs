@@ -164,9 +164,19 @@ export class Game {
             this.#sendTurn(connection);
         } else if (this.state === 'saved') {
             await this.#start();
-        } else if (this.state === 'ended') {
-            connection.send({ type: 'ended', state: 'ended' });
         }
+        if (this.#meta.places[place].fate)
+            await this.#sendFate(place);
+        else if (this.state === 'ended')
+            connection.send({ type: 'ended', state: 'ended' });
+    }
+
+    // a hero has left the game, or it is over: tell their player how it went
+    async #sendFate(place) {
+        const { fate } = this.#meta.places[place];
+        const log = await fs.readFile(path.join(this.#dir, `hero${place}.txt`), 'utf8')
+            .catch(() => '');
+        this.#connections[place]?.send({ type: 'ended', state: 'left', how: fate, log });
     }
 
     disconnect({ connection }) {
@@ -176,7 +186,7 @@ export class Game {
             return;             // another one has replaced it
         this.#connections[place] = null;
         this.#sendLobby();
-        if (this.state === 'running')
+        if (this.state === 'running' && !this.#meta.places[place].fate)
             this.#graceTimers[place] = setTimeout(() => this.#playWithout(place),
                                                   this.#server.graceMs);
     }
@@ -319,6 +329,11 @@ export class Game {
                         this.#sendTurn(connection);
             }
             this.#screens[message.hero].waiting(message);
+        } else if (message.type === 'left') {
+            this.#meta.places[message.hero].fate = message.how;
+            clearTimeout(this.#graceTimers[message.hero]);
+            this.#store().then(() => this.#sendFate(message.hero))
+                .catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`));
         } else if (message.type === 'error') {
             this.#server.log(`game ${this.id}: ${message.text}`);
         }
@@ -347,7 +362,16 @@ export class Game {
             return;
         }
         this.#sendLobby();
-        this.#broadcast({ type: 'ended', state: isCrash && !isSaved ? 'crashed' : this.state });
+        const state = isCrash && !isSaved ? 'crashed' : this.state;
+        await Promise.all(this.#connections.map(async (connection, place) => {
+            if (this.#meta.places[place].fate)
+                return;         // they know already
+            // the last hero has a log too
+            const log = state === 'ended'
+                ? await fs.readFile(path.join(this.#dir, `hero${place}.txt`), 'utf8').catch(() => '')
+                : '';
+            connection?.send({ type: 'ended', state, log });
+        }));
     }
 
     // the server stops

@@ -2753,6 +2753,7 @@ do_class_genocide(void)
 
                     svm.mvitals[i].mvflags |= (G_GENOD | G_NOCORPSE);
                     kill_genocided_monsters();
+                    heroes_genocided();
                     update_inventory(); /* eggs & tins */
                     pline("Wiped out all %s.", nam);
                     if (Upolyd && vampshifted(&gy.youmonst)
@@ -2997,6 +2998,7 @@ do_genocide(
             rehumanize();
         }
         kill_genocided_monsters();
+        heroes_genocided();
         update_inventory(); /* in case identified eggs were affected */
     } else {
         int cnt = 0, census = monster_census(FALSE);

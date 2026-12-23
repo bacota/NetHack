@@ -23,6 +23,10 @@ staticfn void get_valuables(struct obj *) NO_NNARGS;
 staticfn void sort_valuables(struct valuable_data *, int);
 staticfn void artifact_score(struct obj *, boolean, winid);
 staticfn boolean fuzzer_savelife(int);
+staticfn void set_grave_arise(int);
+staticfn long final_score(int);
+staticfn void final_words(int, winid, long);
+staticfn void done_for_hero(int);
 ATTRNORETURN staticfn void really_done(int) NORETURN;
 staticfn void savelife(int);
 staticfn boolean should_query_disclose_option(int, char *);
@@ -197,6 +201,13 @@ done_in_by(struct monst *mtmp, int how)
 
     You((how == STONING) ? "turn to stone..." : "die...");
     mark_synch(); /* flush buffered screen output */
+    if (hero_of_proxy(mtmp) >= 0) { /* polymorphed, or it would be a weapon */
+        svk.killer.format = KILLED_BY;
+        Sprintf(svk.killer.name, "%s, in the shape of %s", mon_nam(mtmp),
+                an(pmname(mptr, Mgender(mtmp))));
+        done(how);
+        return;
+    }
     buf[0] = '\0';
     svk.killer.format = KILLED_BY_AN;
     /* "killed by the high priest of Crom" is okay,
@@ -1022,8 +1033,12 @@ fuzzer_savelife(int how)
 void
 done(int how)
 {
-    boolean survive = FALSE;
+    boolean survive = FALSE, is_certain = FALSE;
 
+    if (is_hero_leaving() && how != PANICKED) {
+        u.uhp = 1;
+        return; /* once is enough */
+    }
     if (how == TRICKED) {
         if (svk.killer.name[0]) {
             paniclog("trickery", svk.killer.name);
@@ -1056,7 +1071,13 @@ done(int how)
     if (gd.done_seq < gh.hero_seq)
         gd.done_seq = gh.hero_seq;
 
-    if (iflags.debug_fuzzer) {
+#ifdef NH_TESTSEED
+    /* let some deaths of the fuzzer happen, while there are more heroes */
+    if (iflags.debug_fuzzer && heroes_playing() > 1 && how != PANICKED
+        && getenv("NH_TESTDEATHS"))
+        is_certain = !rn2(4);
+#endif
+    if (iflags.debug_fuzzer && !is_certain) {
         if (fuzzer_savelife(how))
             return;
     }
@@ -1105,7 +1126,7 @@ done(int how)
         }
     }
     /* explore and wizard modes offer player the option to keep playing */
-    if (!survive && (wizard || discover) && how <= GENOCIDED
+    if (!survive && (wizard || discover) && !is_certain && how <= GENOCIDED
 #ifdef HANGUPHANDLING
         /* if hangup has occurred, the only possible answer to a paranoid
            query is 'no'; we want 'no' as the default for "Die?" but can't
@@ -1124,89 +1145,23 @@ done(int how)
         svk.killer.format = KILLED_BY_AN; /* reset to 0 */
         return;
     }
+    if (heroes_playing() > 1 && how != PANICKED && how != TRICKED
+        && !program_state.panicking
+#ifdef HANGUPHANDLING
+        && !program_state.done_hup
+#endif
+        ) {
+        done_for_hero(how);
+        return;
+    }
     really_done(how);
     /*NOTREACHED*/
 }
 
-/* separated from done() in order to specify the __noreturn__ attribute */
+/* what becomes of the hero's body */
 staticfn void
-really_done(int how)
+set_grave_arise(int how)
 {
-    boolean taken;
-    char pbuf[BUFSZ];
-    winid endwin = WIN_ERR;
-    boolean bones_ok, have_windows = iflags.window_inited;
-    struct obj *corpse = (struct obj *) 0;
-    time_t endtime;
-    long umoney;
-    long tmp;
-
-    /*
-     *  The game is now over...
-     */
-    program_state.gameover = 1;
-    /* in case of a subsequent panic(), there's no point trying to save */
-    program_state.something_worth_saving = 0;
-#ifdef HANGUPHANDLING
-    if (program_state.done_hup)
-        done_stopprint++;
-#endif
-    /* render vision subsystem inoperative */
-    iflags.vision_inited = FALSE;
-
-    /* maybe use up active invent item(s), place thrown/kicked missile,
-       deal with ball and chain possibly being temporarily off the map */
-    if (!program_state.panicking)
-        done_object_cleanup();
-    /* in case we're panicking; normally cleared by done_object_cleanup() */
-    iflags.perm_invent = FALSE;
-
-    /* remember time of death here instead of having bones, rip, and
-       topten figure it out separately and possibly getting different
-       time or even day if player is slow responding to --More-- */
-    urealtime.finish_time = endtime = getnow();
-    urealtime.realtime += timet_delta(endtime, urealtime.start_timing);
-    /* collect these for end of game disclosure (not used during play) */
-    iflags.at_night = night();
-    iflags.at_midnight = midnight();
-
-    /* final achievement tracking; only show blind and nudist if some
-       tangible progress has been made; always show ascension last */
-    if (u.uachieved[0] || !flags.beginner) {
-        if (u.uroleplay.blind)
-            record_achievement(ACH_BLND); /* blind the whole game */
-        if (u.uroleplay.nudist)
-            record_achievement(ACH_NUDE); /* never wore armor */
-    }
-    if (how == ASCENDED)
-        record_achievement(ACH_UWIN);
-
-    dump_open_log(endtime);
-    /* Sometimes you die on the first move.  Life's not fair.
-     * On those rare occasions you get hosed immediately, go out
-     * smiling... :-)  -3.
-     */
-    if (svm.moves <= 1 && how < PANICKED && !done_stopprint)
-        pline("Do not pass Go.  Do not collect 200 %s.", currency(200L));
-
-    if (have_windows)
-        wait_synch(); /* flush screen output */
-#ifndef NO_SIGNAL
-    (void) signal(SIGINT, (SIG_RET_TYPE) done_intr);
-#if defined(UNIX) || defined(VMS) || defined(__EMX__)
-#ifndef VMSVSI
-    (void) signal(SIGQUIT, (SIG_RET_TYPE) done_intr);
-#endif
-    sethanguphandler(done_hangup);
-#endif
-#endif /* NO_SIGNAL */
-
-    bones_ok = (how < GENOCIDED) && can_make_bones();
-
-    if (bones_ok && launch_in_progress())
-        force_launch_placement();
-
-    /* maintain ugrave_arise even for !bones_ok */
     if (how == PANICKED)
         u.ugrave_arise = (NON_PM - 3); /* no corpse, no grave */
     else if (how == BURNING || how == DISSOLVED) /* corpse burns up too */
@@ -1220,194 +1175,48 @@ really_done(int how)
                 before genocide; don't try to arise as one if they're gone */
              && !(svm.mvitals[PM_GREEN_SLIME].mvflags & G_GENOD))
         u.ugrave_arise = PM_GREEN_SLIME;
+}
 
-    if (how == QUIT) {
-        svk.killer.format = NO_KILLER_PREFIX;
-        if (u.uhp < 1) {
-            how = DIED;
-            u.umortality++; /* skipped above when how==QUIT */
-            Strcpy(svk.killer.name, "quit while already on Charon's boat");
-        }
-    }
-    if (how == ESCAPED || how == PANICKED)
-        svk.killer.format = NO_KILLER_PREFIX;
+/* add the last points to the score; returns the hero's gold */
+staticfn long
+final_score(int how)
+{
+    long umoney, tmp;
+    int deepest = deepest_lev_reached(FALSE);
 
-    fixup_death(how); /* actually, fixup gm.multi_reason */
+    umoney = money_cnt(gi.invent);
+    tmp = u.umoney0;
+    umoney += hidden_gold(TRUE); /* accumulate gold from containers */
+    tmp = umoney - tmp;          /* net gain */
 
-    if (how != PANICKED) {
-        boolean silently = done_stopprint ? TRUE : FALSE;
+    if (tmp < 0L)
+        tmp = 0L;
+    if (how < PANICKED)
+        tmp -= tmp / 10L;
+    tmp += 50L * (long) (deepest - 1);
+    if (deepest > 20)
+        tmp += 1000L * (long) ((deepest > 30) ? 10 : deepest - 20);
+    u.urexp = nowrap_add(u.urexp, tmp);
 
-        /* these affect score and/or bones, but avoid them during panic */
-        taken = paybill((how == ESCAPED) ? -1 : (how != QUIT), silently);
-        paygd(silently);
-        clearpriests();
-    } else
-        taken = FALSE; /* lint; assert( !bones_ok ); */
-
-    clearlocks();
-
-    if (have_windows)
-        display_nhwindow(WIN_MESSAGE, FALSE);
-
-    if (how != PANICKED) {
-        struct obj *obj, *nextobj;
-
-        /*
-         * This is needed for both inventory disclosure and dumplog.
-         * Both are optional, so do it once here instead of duplicating
-         * it in both of those places.
-         */
-        for (obj = gi.invent; obj; obj = nextobj) {
-            nextobj = obj->nobj;
-            discover_object(obj->otyp, TRUE, TRUE, FALSE);
-            /* observe_object not necessary after discover_object */
-            obj->known = obj->bknown = obj->dknown = obj->rknown = 1;
-            set_cknown_lknown(obj); /* set flags when applicable */
-            /* we resolve Schroedinger's cat now in case of both
-               disclosure and dumplog, where the 50:50 chance for
-               live cat has to be the same both times */
-            if (SchroedingersBox(obj)) {
-                if (!Schroedingers_cat) {
-                    /* tell observe_quantum_cat() not to create a cat; if it
-                       chooses live cat in this situation, it will leave the
-                       SchroedingersBox flag set (for container_contents()) */
-                    observe_quantum_cat(obj, FALSE, FALSE);
-                    if (SchroedingersBox(obj))
-                        Schroedingers_cat = TRUE;
-                } else
-                    obj->spe = 0; /* ordinary box with cat corpse in it */
-            }
-        }
-
-        if (strcmp(flags.end_disclose, "none"))
-            disclose(how, taken);
-
-        /* it would be better to do this after killer.name fixups but
-           that comes too late; included in final dumplog but might be
-           excluded by active livelog */
-        formatkiller(pbuf, (unsigned) sizeof pbuf, how, TRUE);
-        if (!*pbuf)
-            Strcpy(pbuf, deaths[how]);
-        livelog_printf(LL_DUMP, "%s", pbuf);
-
-        dump_everything(how, endtime);
-    }
-
-    /* if pets will contribute to score, populate gm.mydogs list now
-       (bones creation isn't a factor, but pline() messaging is; used to
-       be done even sooner, but we need it to come after dump_everything()
-       so that any accompanying pets are still on the map during dump) */
-    if (how == ESCAPED || how == ASCENDED)
-        keepdogs(TRUE);
-
-    /* finish_paybill should be called after disclosure but before bones */
-    if (bones_ok && taken)
-        finish_paybill();
-
-    /* grave creation should be after disclosure so it doesn't have
-       this grave in the current level's features for #overview */
-    if (bones_ok && u.ugrave_arise == NON_PM
-        && !(svm.mvitals[u.umonnum].mvflags & G_NOCORPSE)) {
-        /* Base corpse on race when not poly'd since original u.umonnum
-           is based on role, and all role monsters are human. */
-        int mnum = !Upolyd ? gu.urace.mnum : u.umonnum,
-            was_already_grave = IS_GRAVE(levl[u.ux][u.uy].typ);
-
-        corpse = mk_named_object(CORPSE, &mons[mnum], u.ux, u.uy, svp.plname);
-        Sprintf(pbuf, "%s, ", svp.plname);
-        formatkiller(eos(pbuf), sizeof pbuf - Strlen(pbuf), how, TRUE);
-        make_grave(u.ux, u.uy, pbuf);
-        if (IS_GRAVE(levl[u.ux][u.uy].typ) && !was_already_grave)
-            levl[u.ux][u.uy].emptygrave = 1; /* corpse isn't buried */
-    }
-    pbuf[0] = '\0'; /* clear grave text; also lint suppression */
-
-    /* calculate score, before creating bones [container gold] */
-    {
-        int deepest = deepest_lev_reached(FALSE);
-
-        umoney = money_cnt(gi.invent);
-        tmp = u.umoney0;
-        umoney += hidden_gold(TRUE); /* accumulate gold from containers */
-        tmp = umoney - tmp;          /* net gain */
-
-        if (tmp < 0L)
-            tmp = 0L;
-        if (how < PANICKED)
-            tmp -= tmp / 10L;
-        tmp += 50L * (long) (deepest - 1);
-        if (deepest > 20)
-            tmp += 1000L * (long) ((deepest > 30) ? 10 : deepest - 20);
+    /* ascension gives a score bonus iff offering to original deity */
+    if (how == ASCENDED && u.ualign.type == u.ualignbase[A_ORIGINAL]) {
+        /* retaining original alignment: score *= 2;
+           converting, then using helm-of-OA to switch back: *= 1.5 */
+        tmp = (u.ualignbase[A_CURRENT] == u.ualignbase[A_ORIGINAL])
+                  ? u.urexp
+                  : (u.urexp / 2L);
         u.urexp = nowrap_add(u.urexp, tmp);
-
-        /* ascension gives a score bonus iff offering to original deity */
-        if (how == ASCENDED && u.ualign.type == u.ualignbase[A_ORIGINAL]) {
-            /* retaining original alignment: score *= 2;
-               converting, then using helm-of-OA to switch back: *= 1.5 */
-            tmp = (u.ualignbase[A_CURRENT] == u.ualignbase[A_ORIGINAL])
-                      ? u.urexp
-                      : (u.urexp / 2L);
-            u.urexp = nowrap_add(u.urexp, tmp);
-        }
     }
+    return umoney;
+}
 
-    if (ismnum(u.ugrave_arise) && !done_stopprint) {
-        /* give this feedback even if bones aren't going to be created,
-           so that its presence or absence doesn't tip off the player to
-           new bones or their lack; it might be a lie if makemon fails */
-        Your("%s as %s...",
-             (u.ugrave_arise != PM_GREEN_SLIME)
-                 ? "body rises from the dead"
-                 : "revenant persists",
-             an(pmname(&mons[u.ugrave_arise], Ugender)));
-        display_nhwindow(WIN_MESSAGE, FALSE);
-    }
+/* farewell, and how the game went; also completes the killer for topten() */
+staticfn void
+final_words(int how, winid endwin, long umoney)
+{
+    char pbuf[BUFSZ];
+    long tmp;
 
-    if (bones_ok) {
-        if (!wizard || paranoid_query(ParanoidBones, "Save bones?"))
-            savebones(how, endtime, corpse);
-        /* corpse may be invalid pointer now so
-            ensure that it isn't used again */
-        corpse = (struct obj *) 0;
-    }
-
-    /* update gold for the rip output, which can't use hidden_gold()
-       (containers will be gone by then if bones just got saved...) */
-    gd.done_money = umoney;
-
-    /* clean up unneeded windows */
-    if (have_windows) {
-        wait_synch();
-        free_pickinv_cache(); /* extra persistent window if perm_invent */
-        if (WIN_INVEN != WIN_ERR) {
-            destroy_nhwindow(WIN_INVEN),  WIN_INVEN = WIN_ERR;
-            /* precaution in case any late update_inventory() calls occur */
-            iflags.perm_invent = FALSE;
-        }
-        display_nhwindow(WIN_MESSAGE, TRUE);
-        destroy_nhwindow(WIN_MAP),  WIN_MAP = WIN_ERR;
-        if (WIN_STATUS != WIN_ERR)
-            destroy_nhwindow(WIN_STATUS),  WIN_STATUS = WIN_ERR;
-        destroy_nhwindow(WIN_MESSAGE),  WIN_MESSAGE = WIN_ERR;
-
-        if (!done_stopprint || flags.tombstone)
-            endwin = create_nhwindow(NHW_TEXT);
-
-        if (how < GENOCIDED && flags.tombstone && endwin != WIN_ERR)
-            outrip(endwin, how, endtime);
-    } else
-        done_stopprint = 1; /* just avoid any more output */
-
-#ifdef DUMPLOG
-    /* 'how' reasons beyond genocide shouldn't show tombstone;
-       for normal end of game, genocide doesn't either */
-    if (how <= GENOCIDED) {
-        dump_redirect(TRUE);
-        if (iflags.in_dumplog)
-            genl_outrip(0, how, endtime);
-        dump_redirect(FALSE);
-    }
-#endif
     if (u.uhave.amulet) {
         Strcat(svk.killer.name, " (with the Amulet)");
     } else if (how == ESCAPED) {
@@ -1551,6 +1360,337 @@ really_done(int how)
             "You were level %d with a maximum of %d hit point%s when you %s.",
             u.ulevel, u.uhpmax, plur(u.uhpmax), ends[how]);
     dump_forward_putstr(endwin, 0, pbuf, done_stopprint);
+}
+
+/* The active hero dies or leaves, but others play on, so the program doesn't
+   end.  This is what really_done() does, apart from everything that changes
+   the game; that has to wait until it is safe, see heroes_safe_point().
+   Whoever called done() goes on as if the hero had survived. */
+staticfn void
+done_for_hero(int how)
+{
+    /* what identifying the inventory changes; others will find these things */
+    struct known_bits {
+        unsigned known : 1, dknown : 1, bknown : 1, rknown : 1, cknown : 1,
+                 lknown : 1;
+    } *bits;
+    struct obj *obj;
+    char pbuf[BUFSZ];
+    time_t endtime = getnow();
+    long umoney;
+    int n, was_stopprint = done_stopprint;
+    boolean was_toptenwin = iflags.toptenwin;
+
+    program_state.gameover = 1;
+    done_stopprint = 1; /* the player gets the dumplog instead */
+    iflags.toptenwin = FALSE;
+    urealtime.finish_time = endtime;
+    iflags.at_night = night();
+    iflags.at_midnight = midnight();
+    if (u.uachieved[0] || !flags.beginner) {
+        if (u.uroleplay.blind)
+            record_achievement(ACH_BLND);
+        if (u.uroleplay.nudist)
+            record_achievement(ACH_NUDE);
+    }
+    if (how == ASCENDED)
+        record_achievement(ACH_UWIN);
+
+    set_grave_arise(how);
+    if (how == QUIT || how == ESCAPED)
+        svk.killer.format = NO_KILLER_PREFIX;
+    fixup_death(how);
+
+    for (n = 0, obj = gi.invent; obj; obj = obj->nobj)
+        ++n;
+    bits = (struct known_bits *) alloc((unsigned) ((n + 1) * sizeof *bits));
+    for (n = 0, obj = gi.invent; obj; obj = obj->nobj, ++n) {
+        bits[n].known = obj->known, bits[n].dknown = obj->dknown;
+        bits[n].bknown = obj->bknown, bits[n].rknown = obj->rknown;
+        bits[n].cknown = obj->cknown, bits[n].lknown = obj->lknown;
+        discover_object(obj->otyp, TRUE, TRUE, FALSE);
+        obj->known = obj->bknown = obj->dknown = obj->rknown = 1;
+        set_cknown_lknown(obj);
+    }
+    formatkiller(pbuf, (unsigned) sizeof pbuf, how, TRUE);
+    if (!*pbuf)
+        Strcpy(pbuf, deaths[how]);
+    livelog_printf(LL_DUMP, "%s", pbuf);
+
+    dump_open_log(endtime);
+    dump_everything(how, endtime);
+    umoney = final_score(how);
+    gd.done_money = umoney;
+#ifdef DUMPLOG
+    if (how <= GENOCIDED) {
+        dump_redirect(TRUE);
+        if (iflags.in_dumplog)
+            genl_outrip(0, how, endtime);
+        dump_redirect(FALSE);
+    }
+#endif
+    final_words(how, WIN_ERR, umoney);
+    dump_close_log();
+    topten(how, endtime);
+
+    for (n = 0, obj = gi.invent; obj; obj = obj->nobj, ++n) {
+        obj->known = bits[n].known, obj->dknown = bits[n].dknown;
+        obj->bknown = bits[n].bknown, obj->rknown = bits[n].rknown;
+        obj->cknown = bits[n].cknown, obj->lknown = bits[n].lknown;
+    }
+    free((genericptr_t) bits);
+    iflags.toptenwin = was_toptenwin;
+    done_stopprint = was_stopprint;
+    program_state.gameover = 0;
+
+    Sprintf(pbuf, "%s, ", svp.plname);
+    formatkiller(eos(pbuf), (unsigned) (sizeof pbuf - strlen(pbuf)), how,
+                 TRUE);
+    hero_is_done(how, pbuf);
+}
+
+/* separated from done() in order to specify the __noreturn__ attribute */
+staticfn void
+really_done(int how)
+{
+    boolean taken;
+    char pbuf[BUFSZ];
+    winid endwin = WIN_ERR;
+    boolean bones_ok, have_windows = iflags.window_inited;
+    struct obj *corpse = (struct obj *) 0;
+    time_t endtime;
+    long umoney;
+
+    /*
+     *  The game is now over...
+     */
+    program_state.gameover = 1;
+    /* in case of a subsequent panic(), there's no point trying to save */
+    program_state.something_worth_saving = 0;
+#ifdef HANGUPHANDLING
+    if (program_state.done_hup)
+        done_stopprint++;
+#endif
+    /* render vision subsystem inoperative */
+    iflags.vision_inited = FALSE;
+
+    /* maybe use up active invent item(s), place thrown/kicked missile,
+       deal with ball and chain possibly being temporarily off the map */
+    if (!program_state.panicking)
+        done_object_cleanup();
+    /* in case we're panicking; normally cleared by done_object_cleanup() */
+    iflags.perm_invent = FALSE;
+
+    /* remember time of death here instead of having bones, rip, and
+       topten figure it out separately and possibly getting different
+       time or even day if player is slow responding to --More-- */
+    urealtime.finish_time = endtime = getnow();
+    urealtime.realtime += timet_delta(endtime, urealtime.start_timing);
+    /* collect these for end of game disclosure (not used during play) */
+    iflags.at_night = night();
+    iflags.at_midnight = midnight();
+
+    /* final achievement tracking; only show blind and nudist if some
+       tangible progress has been made; always show ascension last */
+    if (u.uachieved[0] || !flags.beginner) {
+        if (u.uroleplay.blind)
+            record_achievement(ACH_BLND); /* blind the whole game */
+        if (u.uroleplay.nudist)
+            record_achievement(ACH_NUDE); /* never wore armor */
+    }
+    if (how == ASCENDED)
+        record_achievement(ACH_UWIN);
+
+    dump_open_log(endtime);
+    /* Sometimes you die on the first move.  Life's not fair.
+     * On those rare occasions you get hosed immediately, go out
+     * smiling... :-)  -3.
+     */
+    if (svm.moves <= 1 && how < PANICKED && !done_stopprint)
+        pline("Do not pass Go.  Do not collect 200 %s.", currency(200L));
+
+    if (have_windows)
+        wait_synch(); /* flush screen output */
+#ifndef NO_SIGNAL
+    (void) signal(SIGINT, (SIG_RET_TYPE) done_intr);
+#if defined(UNIX) || defined(VMS) || defined(__EMX__)
+#ifndef VMSVSI
+    (void) signal(SIGQUIT, (SIG_RET_TYPE) done_intr);
+#endif
+    sethanguphandler(done_hangup);
+#endif
+#endif /* NO_SIGNAL */
+
+    bones_ok = (how < GENOCIDED) && can_make_bones();
+
+    if (bones_ok && launch_in_progress())
+        force_launch_placement();
+
+    /* maintain ugrave_arise even for !bones_ok */
+    set_grave_arise(how);
+
+    if (how == QUIT) {
+        svk.killer.format = NO_KILLER_PREFIX;
+        if (u.uhp < 1) {
+            how = DIED;
+            u.umortality++; /* skipped above when how==QUIT */
+            Strcpy(svk.killer.name, "quit while already on Charon's boat");
+        }
+    }
+    if (how == ESCAPED || how == PANICKED)
+        svk.killer.format = NO_KILLER_PREFIX;
+
+    fixup_death(how); /* actually, fixup gm.multi_reason */
+
+    if (how != PANICKED) {
+        boolean silently = done_stopprint ? TRUE : FALSE;
+
+        /* these affect score and/or bones, but avoid them during panic */
+        taken = paybill((how == ESCAPED) ? -1 : (how != QUIT), silently);
+        paygd(silently);
+        clearpriests();
+    } else
+        taken = FALSE; /* lint; assert( !bones_ok ); */
+
+    clearlocks();
+
+    if (have_windows)
+        display_nhwindow(WIN_MESSAGE, FALSE);
+
+    if (how != PANICKED) {
+        struct obj *obj, *nextobj;
+
+        /*
+         * This is needed for both inventory disclosure and dumplog.
+         * Both are optional, so do it once here instead of duplicating
+         * it in both of those places.
+         */
+        for (obj = gi.invent; obj; obj = nextobj) {
+            nextobj = obj->nobj;
+            discover_object(obj->otyp, TRUE, TRUE, FALSE);
+            /* observe_object not necessary after discover_object */
+            obj->known = obj->bknown = obj->dknown = obj->rknown = 1;
+            set_cknown_lknown(obj); /* set flags when applicable */
+            /* we resolve Schroedinger's cat now in case of both
+               disclosure and dumplog, where the 50:50 chance for
+               live cat has to be the same both times */
+            if (SchroedingersBox(obj)) {
+                if (!Schroedingers_cat) {
+                    /* tell observe_quantum_cat() not to create a cat; if it
+                       chooses live cat in this situation, it will leave the
+                       SchroedingersBox flag set (for container_contents()) */
+                    observe_quantum_cat(obj, FALSE, FALSE);
+                    if (SchroedingersBox(obj))
+                        Schroedingers_cat = TRUE;
+                } else
+                    obj->spe = 0; /* ordinary box with cat corpse in it */
+            }
+        }
+
+        if (strcmp(flags.end_disclose, "none"))
+            disclose(how, taken);
+
+        /* it would be better to do this after killer.name fixups but
+           that comes too late; included in final dumplog but might be
+           excluded by active livelog */
+        formatkiller(pbuf, (unsigned) sizeof pbuf, how, TRUE);
+        if (!*pbuf)
+            Strcpy(pbuf, deaths[how]);
+        livelog_printf(LL_DUMP, "%s", pbuf);
+
+        dump_everything(how, endtime);
+    }
+
+    /* if pets will contribute to score, populate gm.mydogs list now
+       (bones creation isn't a factor, but pline() messaging is; used to
+       be done even sooner, but we need it to come after dump_everything()
+       so that any accompanying pets are still on the map during dump) */
+    if (how == ESCAPED || how == ASCENDED)
+        keepdogs(TRUE);
+
+    /* finish_paybill should be called after disclosure but before bones */
+    if (bones_ok && taken)
+        finish_paybill();
+
+    /* grave creation should be after disclosure so it doesn't have
+       this grave in the current level's features for #overview */
+    if (bones_ok && u.ugrave_arise == NON_PM
+        && !(svm.mvitals[u.umonnum].mvflags & G_NOCORPSE)) {
+        /* Base corpse on race when not poly'd since original u.umonnum
+           is based on role, and all role monsters are human. */
+        int mnum = !Upolyd ? gu.urace.mnum : u.umonnum,
+            was_already_grave = IS_GRAVE(levl[u.ux][u.uy].typ);
+
+        corpse = mk_named_object(CORPSE, &mons[mnum], u.ux, u.uy, svp.plname);
+        Sprintf(pbuf, "%s, ", svp.plname);
+        formatkiller(eos(pbuf), sizeof pbuf - Strlen(pbuf), how, TRUE);
+        make_grave(u.ux, u.uy, pbuf);
+        if (IS_GRAVE(levl[u.ux][u.uy].typ) && !was_already_grave)
+            levl[u.ux][u.uy].emptygrave = 1; /* corpse isn't buried */
+    }
+    pbuf[0] = '\0'; /* clear grave text; also lint suppression */
+
+    /* calculate score, before creating bones [container gold] */
+    umoney = final_score(how);
+
+    if (ismnum(u.ugrave_arise) && !done_stopprint) {
+        /* give this feedback even if bones aren't going to be created,
+           so that its presence or absence doesn't tip off the player to
+           new bones or their lack; it might be a lie if makemon fails */
+        Your("%s as %s...",
+             (u.ugrave_arise != PM_GREEN_SLIME)
+                 ? "body rises from the dead"
+                 : "revenant persists",
+             an(pmname(&mons[u.ugrave_arise], Ugender)));
+        display_nhwindow(WIN_MESSAGE, FALSE);
+    }
+
+    if (bones_ok) {
+        if (!wizard || paranoid_query(ParanoidBones, "Save bones?"))
+            savebones(how, endtime, corpse);
+        /* corpse may be invalid pointer now so
+            ensure that it isn't used again */
+        corpse = (struct obj *) 0;
+    }
+
+    /* update gold for the rip output, which can't use hidden_gold()
+       (containers will be gone by then if bones just got saved...) */
+    gd.done_money = umoney;
+
+    /* clean up unneeded windows */
+    if (have_windows) {
+        wait_synch();
+        free_pickinv_cache(); /* extra persistent window if perm_invent */
+        if (WIN_INVEN != WIN_ERR) {
+            destroy_nhwindow(WIN_INVEN),  WIN_INVEN = WIN_ERR;
+            /* precaution in case any late update_inventory() calls occur */
+            iflags.perm_invent = FALSE;
+        }
+        display_nhwindow(WIN_MESSAGE, TRUE);
+        destroy_nhwindow(WIN_MAP),  WIN_MAP = WIN_ERR;
+        if (WIN_STATUS != WIN_ERR)
+            destroy_nhwindow(WIN_STATUS),  WIN_STATUS = WIN_ERR;
+        destroy_nhwindow(WIN_MESSAGE),  WIN_MESSAGE = WIN_ERR;
+
+        if (!done_stopprint || flags.tombstone)
+            endwin = create_nhwindow(NHW_TEXT);
+
+        if (how < GENOCIDED && flags.tombstone && endwin != WIN_ERR)
+            outrip(endwin, how, endtime);
+    } else
+        done_stopprint = 1; /* just avoid any more output */
+
+#ifdef DUMPLOG
+    /* 'how' reasons beyond genocide shouldn't show tombstone;
+       for normal end of game, genocide doesn't either */
+    if (how <= GENOCIDED) {
+        dump_redirect(TRUE);
+        if (iflags.in_dumplog)
+            genl_outrip(0, how, endtime);
+        dump_redirect(FALSE);
+    }
+#endif
+    final_words(how, endwin, umoney);
     dump_forward_putstr(endwin, 0, "", done_stopprint);
     if (!done_stopprint)
         display_nhwindow(endwin, TRUE);

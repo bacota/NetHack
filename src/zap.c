@@ -14,6 +14,8 @@
 
 staticfn int zaptype(int);
 staticfn void probe_objchain(struct obj *) NO_NNARGS;
+staticfn boolean zap_reaches_you(int, int, coordxy, coordxy, int *, int *,
+                                 int *, boolean *, boolean);
 staticfn boolean zombie_can_dig(coordxy x, coordxy y);
 staticfn void polyuse(struct obj *, int, int) NO_NNARGS;
 staticfn void create_polymon(struct obj *, int) NO_NNARGS;
@@ -183,6 +185,10 @@ bhitm(struct monst *mtmp, struct obj *otmp)
          /* mon->mappearance for furniture contains one of those */     \
          && is_cmap_door((monst)->mappearance)))
 
+    if (hero_of_proxy(mtmp) >= 0) {
+        hero_zapped(mtmp, otmp);
+        return 0;
+    }
     if (engulfing_u(mtmp))
         reveal_invis = FALSE;
 
@@ -3196,8 +3202,16 @@ cancel_monst(struct monst *mdef, struct obj *obj, boolean youattack,
         your[] = "your"; /* should be extern */
     boolean youdefend = (mdef == &gy.youmonst);
 
-    if (is_hero_spared(mdef))
-        return FALSE;
+    if (hero_of_proxy(mdef) >= 0) {
+        struct hero_visit visit;
+        boolean res;
+
+        hero_visit(&visit, hero_of_proxy(mdef));
+        res = cancel_monst(&gy.youmonst, obj, FALSE, allow_cancel_kill,
+                           self_cancel);
+        hero_visit_end(&visit);
+        return res;
+    }
     if (youdefend ? (!youattack && Antimagic)
                   : resist(mdef, obj->oclass, 0, NOTELL))
         return FALSE; /* resisted cancellation */
@@ -4826,6 +4840,54 @@ buzz(int type, int nd, coordxy sx, coordxy sy, int dx, int dy)
     dobuzz(type, nd, sx, sy, dx, dy, TRUE, FALSE, FALSE);
 }
 
+/* a ray arrives at the active hero; returns TRUE if it hits their steed
+   instead */
+staticfn boolean
+zap_reaches_you(
+    int type, int nd,
+    coordxy sx, coordxy sy,
+    int *dx, int *dy, int *range, /* may change */
+    boolean *gas_hit,
+    boolean forcemiss)
+{
+    int fltyp = zaptype(type), damgtype = fltyp % 10;
+
+    nomul(0);
+    if (u.usteed && !rn2(3) && !mon_reflects(u.usteed, (char *) 0)) {
+        return TRUE;
+    } else if (!forcemiss && zap_hit((int) u.uac, 0)) {
+        *range -= 2;
+        pline_dir(xytodir(-*dx, -*dy), "%s hits you!",
+                  The(flash_str(fltyp, FALSE)));
+        if (Reflecting) {
+            if (!Blind) {
+                (void) ureflects("But %s reflects from your %s!",
+                                 "it");
+            } else
+                pline("For some reason you are not affected.");
+            monstseesu(M_SEEN_REFL);
+            *dx = -*dx;
+            *dy = -*dy;
+            shieldeff(sx, sy);
+            *gas_hit = FALSE;
+        } else {
+            /* flash_str here only used for killer; suppress
+             * hallucination */
+            zhitu(type, nd, flash_str(fltyp, TRUE), sx, sy);
+            monstunseesu(M_SEEN_REFL);
+        }
+    } else if (!Blind) {
+        pline("%s whizzes by you!", The(flash_str(fltyp, FALSE)));
+    } else if (damgtype == ZT_LIGHTNING) {
+        Your("%s tingles.", body_part(ARM));
+    }
+    if (damgtype == ZT_LIGHTNING)
+        (void) flashburn((long) d(nd, 50), TRUE);
+    stop_occupation();
+    nomul(0);
+    return FALSE;
+}
+
 /*
  * type ==   0 to   9 : you zapping a wand
  * type ==  10 to  19 : you casting a spell
@@ -4920,7 +4982,25 @@ dobuzz(
             mon = m_at(sx, sy);
         }
 
-        if (mon) {
+        if (mon && hero_of_proxy(mon) >= 0) { /* another hero */
+            struct hero_visit visit;
+            boolean hits_steed;
+
+            if (fireball)
+                break;
+            if (range < 0)
+                continue;
+            if (cansee(sx, sy))
+                pline_The("%s reaches %s!", flash_str(fltyp, FALSE),
+                          mon_nam(mon));
+            hero_visit(&visit, hero_of_proxy(mon));
+            hits_steed = zap_reaches_you(type, nd, sx, sy, &dx, &dy, &range,
+                                         &gas_hit, forcemiss);
+            mon = u.usteed;
+            hero_visit_end(&visit);
+            if (hits_steed)
+                goto buzzmonst;
+        } else if (mon) {
             if (fireball)
                 break;
             if (type >= 0)
@@ -5014,40 +5094,11 @@ dobuzz(
                     miss(flash_str(fltyp, FALSE), mon);
             }
         } else if (u_at(sx, sy) && range >= 0) {
-            nomul(0);
-            if (u.usteed && !rn2(3) && !mon_reflects(u.usteed, (char *) 0)) {
+            if (zap_reaches_you(type, nd, sx, sy, &dx, &dy, &range, &gas_hit,
+                                forcemiss)) {
                 mon = u.usteed;
                 goto buzzmonst;
-            } else if (!forcemiss && zap_hit((int) u.uac, 0)) {
-                range -= 2;
-                pline_dir(xytodir(-dx, -dy), "%s hits you!",
-                          The(flash_str(fltyp, FALSE)));
-                if (Reflecting) {
-                    if (!Blind) {
-                        (void) ureflects("But %s reflects from your %s!",
-                                         "it");
-                    } else
-                        pline("For some reason you are not affected.");
-                    monstseesu(M_SEEN_REFL);
-                    dx = -dx;
-                    dy = -dy;
-                    shieldeff(sx, sy);
-                    gas_hit = FALSE;
-                } else {
-                    /* flash_str here only used for killer; suppress
-                     * hallucination */
-                    zhitu(type, nd, flash_str(fltyp, TRUE), sx, sy);
-                    monstunseesu(M_SEEN_REFL);
-                }
-            } else if (!Blind) {
-                pline("%s whizzes by you!", The(flash_str(fltyp, FALSE)));
-            } else if (damgtype == ZT_LIGHTNING) {
-                Your("%s tingles.", body_part(ARM));
             }
-            if (damgtype == ZT_LIGHTNING)
-                (void) flashburn((long) d(nd, 50), TRUE);
-            stop_occupation();
-            nomul(0);
         }
         /* gas that missed or that hit without being reflected will leave
            a 1x1 cloud here; the earlier zap_over_floor() was deferred */

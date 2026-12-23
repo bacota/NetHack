@@ -1249,10 +1249,16 @@ dump_open_log(time_t now)
     char *fname;
 
     dumplog_now = now;
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        fname = strcpy(buf, herosrv_dumplog());
+    else
+#endif
 #ifdef SYSCF
     if (!sysopt.dumplogfile)
         return;
-    fname = dump_fmtstr(sysopt.dumplogfile, buf, TRUE);
+    else
+        fname = dump_fmtstr(sysopt.dumplogfile, buf, TRUE);
 #else
     fname = dump_fmtstr(DUMPLOG_FILE, buf, TRUE);
 #endif

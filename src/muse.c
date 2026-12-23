@@ -1625,6 +1625,15 @@ mbhitm(struct monst *mtmp, struct obj *otmp)
     boolean reveal_invis = FALSE, learnit = FALSE,
             hits_you = (mtmp == &gy.youmonst);
 
+    if (hero_of_proxy(mtmp) >= 0) {
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mtmp));
+        if (!is_hero_leaving())
+            (void) mbhitm(&gy.youmonst, otmp);
+        hero_visit_end(&visit);
+        return 0;
+    }
     if (!hits_you && otmp->otyp != WAN_UNDEAD_TURNING) {
         mtmp->msleeping = 0;
         if (mtmp->m_ap_type)
@@ -2823,6 +2832,15 @@ mon_reflects(struct monst *mon, const char *str)
 {
     struct obj *orefl = which_armor(mon, W_ARMS);
 
+    if (hero_of_proxy(mon) >= 0) {
+        struct hero_visit visit;
+        boolean res;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        res = str ? ureflects(str, "it") : (Reflecting != 0);
+        hero_visit_end(&visit);
+        return res;
+    }
     if (orefl && orefl->otyp == SHIELD_OF_REFLECTION) {
         if (str) {
             pline(str, s_suffix(mon_nam(mon)), "shield");

@@ -4,9 +4,12 @@ A server that runs NetHack games and a client for the browser. The design is
 in `DEVEL/multihero-plan.md`; it is being built in stages.
 
 A game has one to six heroes, each played in a browser of their own. **With
-more than one, it is not finished yet**: heroes can't fight each other or
-leave the first level, and such a game can't be saved, so it is lost when the
-server stops.
+more than one, it is not finished yet**: heroes can't leave the first level,
+and such a game can't be saved, so it is lost when the server stops.
+
+Heroes can attack each other; the game asks first, unless the `confirm` option
+is off. When one dies or gives up, their player gets a log of the adventure,
+and the others play on.
 
 ## Running it
 
@@ -44,4 +47,5 @@ back.
 | `engine` | the engine's server mode, without a server |
 | `server` | the server with real engines |
 | `heroes` | games with several heroes, fuzzed and played by scripted clients |
+| `scenes` | what heroes do to each other, played by script in wizard mode |
 | `browser/` | the client in Chromium |

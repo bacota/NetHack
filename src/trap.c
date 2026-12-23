@@ -3878,6 +3878,15 @@ instapetrify(const char *str)
 void
 minstapetrify(struct monst *mon, boolean byplayer)
 {
+    if (hero_of_proxy(mon) >= 0) {
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        if (!is_hero_leaving())
+            instapetrify("a cockatrice's touch");
+        hero_visit_end(&visit);
+        return;
+    }
     if (resists_ston(mon))
         return;
     if (poly_when_stoned(mon->data)) {

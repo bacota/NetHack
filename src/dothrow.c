@@ -1134,6 +1134,17 @@ mhurtle(struct monst *mon, int dx, int dy, int range)
 {
     coord mc, cc;
 
+    if (hero_of_proxy(mon) >= 0) {
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mon));
+        if (!is_hero_leaving() && !u.uswallow && !u.ustuck && !u.utrap) {
+            make_stunned((HStun & TIMEOUT) + 2L, TRUE);
+            hurtle(sgn(dx), sgn(dy), range, FALSE);
+        }
+        hero_visit_end(&visit);
+        return;
+    }
     wakeup(mon, !svc.context.mon_moving);
     /* At the very least, debilitate the monster */
     mon->movement = 0;

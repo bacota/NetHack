@@ -842,7 +842,7 @@ clone_mon(
     struct monst *m2;
 
     /* may be too weak or have been extinguished for population control */
-    if (mon->mhp <= 1
+    if (mon->mhp <= 1 || hero_of_proxy(mon) >= 0
         || (svm.mvitals[monsndx(mon->data)].mvflags & G_EXTINCT) != 0)
         return (struct monst *) 0;
 

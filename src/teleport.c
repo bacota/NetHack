@@ -453,6 +453,8 @@ teleds(coordxy nux, coordxy nuy, int teleds_flags)
             is_teleport = (teleds_flags & TELEDS_TELEPORT) != 0;
     struct monst *vault_guard = vault_occupied(u.urooms) ? findgd() : 0;
 
+    if (is_hero_leaving())
+        return;
     if (u.utraptype == TT_BURIEDBALL) {
         /* unearth it */
         buried_ball_to_punishment();
@@ -721,6 +723,8 @@ safe_teleds(int teleds_flags)
     coord candy[ROWNO * (COLNO - 1)], backupspot;
     int tcnt, candycount;
 
+    if (is_hero_leaving())
+        return TRUE; /* it makes no difference any more */
     /*
      * This used to try random locations up to 400 times, with first 200
      * tries disallowing trap locations and remaining 200 accepting such.
@@ -1662,8 +1666,15 @@ rloc_to_core(
     boolean domsg = !gi.in_mklev && (vanishmsg || appearmsg) && !preventmsg;
     boolean telemsg = FALSE;
 
-    if (is_hero_spared(mtmp))
+    if (hero_of_proxy(mtmp) >= 0) {
+        struct hero_visit visit;
+
+        hero_visit(&visit, hero_of_proxy(mtmp));
+        if (!u.uswallow)
+            teleds(x, y, TELEDS_TELEPORT);
+        hero_visit_end(&visit);
         return;
+    }
     if (x == mtmp->mx && y == mtmp->my && m_at(x, y) == mtmp)
         return; /* that was easy */
 
@@ -1814,8 +1825,10 @@ rloc(
     coordxy x, y;
     int trycount, i, j, candycount;
 
-    if (is_hero_spared(mtmp))
-        return FALSE;
+    if (hero_of_proxy(mtmp) >= 0) {
+        hero_moved_away(mtmp);
+        return TRUE;
+    }
     if (mtmp == u.usteed) {
         tele();
         return TRUE;

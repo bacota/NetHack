@@ -1634,6 +1634,17 @@ potionhit(struct monst *mon, struct obj *obj, int how)
     struct obj *saddle = (struct obj *) 0;
     boolean hit_saddle = FALSE, your_fault = (how <= POTHIT_HERO_THROW);
 
+    if (hero_of_proxy(mon) >= 0) {
+        struct hero_visit visit;
+
+        if (cansee(mon->mx, mon->my))
+            pline_The("%s crashes on %s and breaks into shards.", botlnam,
+                      mon_nam(mon));
+        hero_visit(&visit, hero_of_proxy(mon));
+        potionhit(&gy.youmonst, obj, how);
+        hero_visit_end(&visit);
+        return;
+    }
     if (isyou) {
         tx = u.ux, ty = u.uy;
         distance = 0;
