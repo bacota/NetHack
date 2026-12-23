@@ -122,6 +122,11 @@
  *           the first hero's, see hero_glyphmap), obj_descr (objects.c),
  *           soundprocs, sounddir (sounds.c), everything in files.c,
  *           cfgfiles.c, nhlua.c, rnd.c, rumors.c, symbols.c and topten.c
+ *           HE_resets_AS (wintty.c), and the escape sequences in termcap.c,
+ *           because all terminals are of the same kind: hilites,
+ *           dynamic_HIHE, tc_lcl_data, tty_standout_on, tty_standout_off,
+ *           BC, CE, CL, HO, KE, KS, MB, MD, ME, MH, MR, SE, SO, TE, TI, UP,
+ *           VE, VS, XD, ZH, ZR, nh_VE, nh_VI
  *  level    head_engr (engrave.c), wheads, wtails, wgrowtime (worm.c),
  *           hero_bubble, up (mkmaze.c), mktrap_err (mklev.c),
  *           lev, oldmoves (makemon.c), viz_clear_rows (vision.c)
@@ -144,6 +149,9 @@
  *           selection_flood_check_func (selvar.c), save_tport (spell.c),
  *           start_col, start_row, step, varg, vis_func (vision.c),
  *           dumplog_*, previnterface_exit_nhwindows, winchoices (windows.c)
+ *
+ *           cbuf, erasing_tty_screen, in_sanity_check, obuf, once_only,
+ *           resize_mesg (wintty.c), tcolorbuf, tbuf (termcap.c)
  *
  * A few that only space out messages stay with the game although they are
  * about the hero: msgmv (mon.c), do_not_annoy (mthrowu.c), pickmovetime
@@ -422,6 +430,13 @@ all_hero_state(hero_state_fn fn)
     uhitm_hero_state(fn);
     vision_hero_state(fn);
     windows_hero_state(fn);
+#ifdef TTY_GRAPHICS
+    /* a hero with another interface has these too, unused */
+    getline_hero_state(fn);
+    termcap_hero_state(fn);
+    topl_hero_state(fn);
+    wintty_hero_state(fn);
+#endif
 }
 
 staticfn void

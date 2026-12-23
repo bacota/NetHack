@@ -316,7 +316,16 @@
 
 #define HLOCK "perm" /* an empty file used for locking purposes */
 
+/* "nethack --server=FILE", which multihero/server uses; see herosrv.c */
+#ifdef TTY_GRAPHICS
+#define HERO_SERVER
+#endif
+
+#ifdef HERO_SERVER
+#define tgetch hero_getch
+#else
 #define tgetch getchar
+#endif
 
 #ifndef NOSHELL
 #define SHELL /* do not delete the '!' command */

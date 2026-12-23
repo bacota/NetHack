@@ -15,17 +15,17 @@ import { buildEngine, top } from './lib/build.mjs';
 
 const read = (name) => fs.readFile(path.join(top, name), 'utf8');
 
-// parts of the program that know nothing of heroes, and interfaces, whose
-// state is that of a screen
-const OTHER_FILES = /^(sf|report|mail|nhmd4|isaac|date|dlb|version|unix|ioctl|recover|strutil|cppregex|posixregex|wintty|termcap|topl|getline|alloc|hacklib|mdlib|calendar|earlyarg|decl|files|cfgfiles|nhlua|nhlsel|nhlobj|rnd|rumors|symbols|sp_lev|topten|sys|coloratt)/;
+// parts of the program that know nothing of heroes; herosrv.c has a slot for
+// each of them
+const OTHER_FILES = /^(sf|report|mail|nhmd4|isaac|date|dlb|version|unix|ioctl|recover|strutil|cppregex|posixregex|herosrv|alloc|hacklib|mdlib|calendar|earlyarg|decl|files|cfgfiles|nhlua|nhlsel|nhlobj|rnd|rumors|symbols|sp_lev|topten|sys|coloratt)/;
 
 // names in hero.c, with 'x*' for all that start with x
 async function classified() {
     const text = await read('src/hero.c');
     const exact = new Set(text.match(/\w+\*?/g));
-    for (const name of await fs.readdir(path.join(top, 'src')))
-        if (name.endsWith('.c'))
-            for (const [, v] of (await read(`src/${name}`)).matchAll(/HERO_STATE\(([\w.]+)\)/g))
+    for (const dir of ['src', 'win/tty'])
+        for (const name of (await fs.readdir(path.join(top, dir))).filter((n) => n.endsWith('.c')))
+            for (const [, v] of (await read(`${dir}/${name}`)).matchAll(/HERO_STATE\(([\w.]+)\)/g))
                 exact.add(v.split('.').pop());
     const prefixes = [...exact].filter((n) => n.endsWith('*')).map((n) => n.slice(0, -1));
     return (name) => exact.has(name) || prefixes.some((p) => name.startsWith(p));

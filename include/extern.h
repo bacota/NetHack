@@ -1304,6 +1304,12 @@ extern void track_hero_state(hero_state_fn);
 extern void uhitm_hero_state(hero_state_fn);
 extern void vision_hero_state(hero_state_fn);
 extern void windows_hero_state(hero_state_fn);
+#ifdef TTY_GRAPHICS
+extern void getline_hero_state(hero_state_fn);
+extern void termcap_hero_state(hero_state_fn);
+extern void topl_hero_state(hero_state_fn);
+extern void wintty_hero_state(hero_state_fn);
+#endif
 extern void hero_state_init(void);
 extern void hero_switch(int);
 extern genericptr_t hero_state_ptr(int, genericptr_t) NONNULL;
@@ -3563,6 +3569,21 @@ extern boolean disguised_as_mon(struct monst *) NONNULLARG1;
 extern int flash_hits_mon(struct monst *, struct obj *) NONNULLARG12;
 extern void light_hits_gremlin(struct monst *, int) NONNULLARG1;
 
+
+/* ### herosrv.c ### */
+
+#ifdef HERO_SERVER
+extern boolean is_hero_server;
+extern void herosrv_start(const char *) NONNULLARG1;
+extern void herosrv_name(void);
+extern void herosrv_hero(void);
+extern void herosrv_options(void);
+extern void herosrv_screen_size(int *, int *) NONNULLPTRS;
+extern FILE *hero_output(void);
+extern void hero_attacked(void);
+extern int hero_getch(void);
+extern boolean hero_is_auto(void);
+#endif
 
 /* ### unixmain.c ### */
 #ifdef UNIX

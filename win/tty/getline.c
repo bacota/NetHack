@@ -77,7 +77,7 @@ hooked_tty_getlin(
 #endif
 
     for (;;) {
-        (void) fflush(stdout);
+        (void) fflush(tty_out);
         /* query (QBUFSZ) plus obufp (BUFSZ, preloaded under
            EDIT_GETLIN) can exceed gt.toplines[TBUFSZ]; truncate */
         Snprintf(gt.toplines, sizeof gt.toplines, "%s %s",
@@ -326,6 +326,14 @@ tty_get_ext_cmd(void)
     }
 
     return ecmatches[0];
+}
+
+/* state in this file that belongs to the hero's screen; see hero.c */
+void
+getline_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(morc);
+    HERO_STATE(suppress_history);
 }
 
 #endif /* TTY_GRAPHICS */

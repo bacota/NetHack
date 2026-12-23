@@ -175,6 +175,10 @@ do_write_config_file(void)
     FILE *fp;
     char tmp[BUFSZ];
 
+    if (is_hero_server) { /* the player has no files here */
+        pline("Options can't be saved in a game on a server.");
+        return ECMD_OK;
+    }
     if (!configfile[0]) {
         pline("Strange, could not figure out config file name.");
         return ECMD_OK;
@@ -1930,6 +1934,13 @@ rcfile(void)
     char *opts = 0, *xtraopts = 0;
     const char *envname, *namesrc, *nameval;
 
+#ifdef HERO_SERVER
+    if (is_hero_server) {
+        go.opt_phase = rc_file_opt;
+        herosrv_options();
+        return;
+    }
+#endif
     go.opt_phase = environ_opt;
     /* getenv() instead of nhgetenv(): let total length of options be long;
        parseoptions() will check each individually */

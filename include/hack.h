@@ -440,6 +440,7 @@ enum earlyarg {
     , ARG_DUMPGLYPHIDS
     , ARG_DUMPMONGEN
     , ARG_DUMPWEIGHTS
+    , ARG_DUMPROLES
 #ifdef WIN32
     , ARG_WINDOWS
 #endif

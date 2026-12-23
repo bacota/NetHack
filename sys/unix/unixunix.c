@@ -117,7 +117,7 @@ getlock(void)
      * also incidentally prevents development of any hack-o-matic programs
      */
     /* added check for window-system type -dlc */
-    if (!strcmp(windowprocs.name, "tty"))
+    if (!strcmp(windowprocs.name, "tty") && !is_hero_server)
         if (!isatty(0))
             error("You must play from a terminal.");
 #endif
@@ -180,7 +180,11 @@ getlock(void)
 
         /* drop the "perm" lock while the user decides */
         unlock_file(HLOCK);
-        if (iflags.window_inited) {
+        if (is_hero_server) {
+            /* the host starts only one game in a directory, so these files
+               are from one that has crashed */
+            c = 'y';
+        } else if (iflags.window_inited) {
 #ifdef SELF_RECOVER
             c = yn_function(
              "Old game in progress. Destroy [y], Recover [r], or Cancel [n]?",
@@ -370,6 +374,9 @@ int
 child(int wt)
 {
     int f;
+
+    if (is_hero_server)
+        return 0; /* other programs know nothing of our players */
 
     suspend_nhwindows((char *) 0); /* also calls end_screen() */
 #ifdef _M_UNIX

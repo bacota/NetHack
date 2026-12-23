@@ -126,6 +126,15 @@ struct tty_status_fields {
 
 #define MAXWIN 20 /* maximum number of windows, cop-out */
 
+/* where output goes; in server mode it is the active hero's screen */
+#ifdef HERO_SERVER
+#define tty_out hero_output()
+#undef putchar
+#define putchar(c) putc((c), tty_out)
+#else
+#define tty_out stdout
+#endif
+
 /* tty dependent window types */
 #ifdef NHW_BASE
 #undef NHW_BASE

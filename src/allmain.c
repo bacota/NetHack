@@ -635,9 +635,13 @@ hero_input_phase(void)
         }
     } else if (gm.multi == 0) {
 #ifdef MAIL
-        ckmailstatus();
+        if (!is_hero_server)
+            ckmailstatus();
 #endif
-        rhack(0);
+        if (hero_is_auto())
+            flush_screen(1); /* pass the turn */
+        else
+            rhack(0);
     }
     if (u.utotype)       /* change dungeon level */
         deferred_goto(); /* after rhack() */

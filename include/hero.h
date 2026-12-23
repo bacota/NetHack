@@ -25,4 +25,11 @@ typedef void (*hero_state_fn)(genericptr_t, size_t);
 #define HERO(i, type, var) \
     (*(type *) hero_state_ptr(i, (genericptr_t) &(var)))
 
+/* is this the game of a server?  See sys/unix/herosrv.c */
+#ifndef HERO_SERVER
+#define is_hero_server FALSE
+#define hero_attacked() /*empty*/
+#define hero_is_auto() FALSE
+#endif
+
 #endif /* HERO_H */

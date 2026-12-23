@@ -397,22 +397,20 @@ The core draws and asks through `windowprocs`, a table of about 50 functions: sh
 offer a menu, ask a question. Today there is one for the whole program. In server mode each hero has
 their own, so that players can have different kinds of client. For now `win/tty` is the only one.
 
-### 7.1 Switching interfaces: `struct hero_ui`
+### 7.1 Switching interfaces
 
-Per hero:
+An interface's state is parked and restored like the rest of the hero's state (4.1), so
+`hero_switch()` needs no second mechanism:
 
-- `procs`: a copy of the interface's `struct window_procs`. It must be a copy, because the core
-  changes `wincap2` while running (`src/windows.c:983`).
-- `screen`: a pointer to the interface's private state, which only the interface understands.
-- the core's `WIN_*` ids, the width and height of the screen, and the descriptors for input and
-  output.
+- `windowprocs` is in the hero's list. It is a copy for each hero, as it must be, because the core
+  changes `wincap2` while running (`src/windows.c:983`). So are the core's `WIN_*` ids and the size
+  of the screen.
+- Each interface that can be used with several heroes lists its own variables in `xxx_hero_state()`
+  functions, as the core's files do. A hero with another interface has them too, unused.
+- The descriptors for input and output are in `herosrv.c`, in a slot per hero.
 
-`hero_switch()` copies the table into `windowprocs` and tells the interface which `screen` to use. It
-must not call `choose_windows()`, which shuts the previous interface down. The core's checks of
-`WINDOWPORT()` and `wincap` then answer for the active hero without being changed.
-
-An interface is registered in a small table in `herosrv.c`: name, `struct window_procs`, and
-functions to open, activate and close a screen. A normal game uses none of this.
+`hero_switch()` must not call `choose_windows()`, which shuts the previous interface down. The core's
+checks of `WINDOWPORT()` and `wincap` then answer for the active hero without being changed.
 
 Two rules follow:
 
@@ -437,18 +435,21 @@ sending keys: not every client sends keys, key bindings differ, and `s` is refus
 monster is near (`cmd_safety_prevention()`), so the game would wait for ever. Endless cancelling is
 safe, because the core already copes with it when a player's terminal has gone.
 
+When every hero is played automatically, the game stands still at the command prompt instead.
+Otherwise nothing would slow it down, and the heroes would starve within a second.
+
 ### 7.3 The terminal interface: `win/tty`
 
 The tty port reads keys with `tgetch()` (a macro for `getchar`) and writes to `stdout`, through
 `xputc()`/`xputs()` in `win/tty/termcap.c` and a few direct calls. In server mode:
 
-- **State.** Put the port's per-screen variables into a `struct tty_screen`, which is its `screen`
-  (7.1): `wins[]`, `ttyDisplay`, clipping, the status-line arrays, the permanent inventory state and
-  message snapshot in `wintty.c`/`topl.c`, `morc`, and the size (`LI` and `CO`). Most are pointers or
-  small. The escape sequences in `termcap.c` are the same for everybody, so a terminal client has to
+- **State.** The port's per-screen variables are part of the hero's state (7.1): `wins[]`,
+  `ttyDisplay`, clipping, the status-line arrays, the permanent inventory state and message snapshot
+  in `wintty.c`/`topl.c`, `morc`, and the size (`LI` and `CO`). The escape sequences in `termcap.c` are the same for everybody, so a terminal client has to
   understand xterm's.
 - **Output.** Replace `stdout` in the port with `tty_out`, a `FILE *` for the active hero. It is
-  `stdout` in a normal game.
+  `stdout` in a normal game. The port writes a bare newline and expects the terminal driver to go
+  back to the first column; there is no driver here, so clients must do it (xterm.js: `convertEol`).
 - **Input.** `tgetch()` becomes a function that calls `hero_wait()` and returns escape when
   cancelled. In a normal game it is `getchar()` as now.
 - **Terminal setup.** `TERM=xterm`, no `termios` calls or `SIGWINCH`. The size is stored per hero but
@@ -461,11 +462,12 @@ The tty port reads keys with `tgetch()` (a macro for `getchar`) and writes to `s
 
 It holds the start-up code, `hero_wait()`, and the descriptors: a pair per hero, and a **control
 channel**. A hero's pair carries whatever their interface and client understand, terminal bytes for
-now. The control channel is the same for every kind of client, JSON lines in both directions:
+now. The control channel is the same for every kind of client, one line per message, JSON from
+the engine and plain words to it, so that it needs no JSON parser:
 
 | Direction | Messages |
 |---|---|
-| Engine to host | waiting for hero N (at the command prompt, or inside a prompt), hero N was attacked, hero N has been quiet for K turns, new turn, hero died or left (with the file of their end-of-game text), proposal to save, checkpoint written, saved |
+| Engine to host | waiting for hero N (at the command prompt, or inside a prompt; whether they were attacked since the last time; their keys for the arrow keys), hero N has been quiet for K turns, new turn, hero died or left (with the file of their end-of-game text), proposal to save, checkpoint written, saved |
 | Host to engine | play hero N automatically, or stop doing so; write a checkpoint; save and stop; set hero N aside; hero N is back; result of a vote |
 
 `program_state.input_state` already tells the command prompt (`commandInp`) from other input.
@@ -519,8 +521,8 @@ game: `output()` gets bytes from the socket, and typed keys go to the socket ins
 
 - It treats output as latin1. Pass the bytes to xterm.js as they are, which reads them as UTF-8.
   Plain, DECgraphics and UTF-8 symbol sets then work; refuse IBMgraphics for this client.
-- It turns arrow keys into `hjkl`, which is wrong for a player who uses `number_pad`. Send digits
-  then.
+- It turns arrow keys into `hjkl`, which is wrong for a player who uses `number_pad`. The
+  engine says which keys go in the four directions, and `terminal.mjs` translates.
 
 New client code is only `app.mjs` and its forms in `index.html`: opening the socket, the new-game page,
 the waiting room with the choice of hero, votes, and a line above the game showing whose turn it is
@@ -639,7 +641,7 @@ Rules for such an interface:
   next question.
 
 **Restoring the view** is the main difference from a terminal. Either the host's module keeps its own
-copy of map, windows and open question, or the interface sends them again from its `screen`. The
+copy of map, windows and open question, or the interface sends them again from its own state. The
 second needs one new control message, handled in `hero_wait()`; it involves no game state.
 
 **Changing the kind of client.** From one session to the next, this works by itself, because a saved
@@ -928,7 +930,7 @@ checked-out branch. Leave `nhweb/` (build output left from the `bruce` branch), 
    created.
 3. **Turn loop** split (6.1), still one hero, with the flags of regions per hero. The loop over
    several heroes (6.2) comes with them in stage 5, and 6.3 and 6.4 in stage 7.
-4. **Server and client, one hero**: `struct hero_ui`, `hero_wait()`, per-hero terminals in `win/tty`,
+4. **Server and client, one hero**: the interface as part of the hero (7.1), `hero_wait()`, per-hero terminals in `win/tty`,
    `herosrv.c`, host, client, `--dumproles`, and creating a game (8.4) with one place. One person
    plays in the browser and can reconnect. This tests the client-server part without the
    complication of several heroes.

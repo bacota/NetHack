@@ -649,7 +649,7 @@ void
 xputs(const char *s)
 {
 #ifndef TERMLIB
-    (void) fputs(s, stdout);
+    (void) fputs(s, tty_out);
 #else
     tputs(s, 1, xputc);
 #endif
@@ -764,7 +764,7 @@ tty_nhbell(void)
     if (flags.silent)
         return;
     (void) putchar('\007'); /* curx does not change */
-    (void) fflush(stdout);
+    (void) fflush(tty_out);
 }
 
 #ifdef ASCIIGRAPH
@@ -808,7 +808,7 @@ tty_delay_output(void)
         return;
 #ifdef TIMED_DELAY
     if (flags.nap) {
-        (void) fflush(stdout);
+        (void) fflush(tty_out);
         msleep(50); /* sleep for 50 milliseconds */
         return;
     }
@@ -817,7 +817,7 @@ tty_delay_output(void)
     /* simulate the delay with "cursor here" */
     for (i = 0; i < 3; i++) {
         cmov(ttyDisplay->curx, ttyDisplay->cury);
-        (void) fflush(stdout);
+        (void) fflush(tty_out);
     }
 #else /* MICRO */
     /* BUG: if the padding character is visible, as it is on the 5620
@@ -1528,20 +1528,27 @@ term_start_bgcolor(int color)
     xputs(tmp);
 }
 
+static int cursor_visibility = -1;
+
 /* hide or show cursor */
 void
 term_curs_set(int visibility)
 {
-    static int vis = -1;
-
-    if (vis == visibility)
+    if (cursor_visibility == visibility)
         return;
 
     if (!visibility && nh_VI)
         xputs(nh_VI);
     else if (visibility && nh_VE)
         xputs(nh_VE);
-    vis = visibility;
+    cursor_visibility = visibility;
+}
+
+/* state in this file that belongs to the hero's screen; see hero.c */
+void
+termcap_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(cursor_visibility);
 }
 
 #ifdef CHANGE_COLOR

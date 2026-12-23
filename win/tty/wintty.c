@@ -314,11 +314,11 @@ print_vt_code(int i, int c, int d)
                 vt_tile_current_window = c;
             }
             if (d >= 0)
-                printf("\033[1;%d;%d;%d%c", i, c, d, VT_ANSI_COMMAND);
+                fprintf(tty_out, "\033[1;%d;%d;%d%c", i, c, d, VT_ANSI_COMMAND);
             else
-                printf("\033[1;%d;%d%c", i, c, VT_ANSI_COMMAND);
+                fprintf(tty_out, "\033[1;%d;%d%c", i, c, VT_ANSI_COMMAND);
         } else {
-            printf("\033[1;%d%c", i, VT_ANSI_COMMAND);
+            fprintf(tty_out, "\033[1;%d%c", i, VT_ANSI_COMMAND);
         }
     }
 }
@@ -336,10 +336,10 @@ print_vt_soundcode_idx(int idx, int v)
     HUPSKIP();
     if (iflags.vt_sounddata) {
         if (v >= 0)
-            printf("\033[1;%d;%d;%d%c", AVTC_SOUND_PLAY,
+            fprintf(tty_out, "\033[1;%d;%d;%d%c", AVTC_SOUND_PLAY,
                    idx, v, VT_ANSI_COMMAND);
         else
-            printf("\033[1;%d;%d%c", AVTC_SOUND_PLAY,
+            fprintf(tty_out, "\033[1;%d;%d%c", AVTC_SOUND_PLAY,
                    idx, VT_ANSI_COMMAND);
     }
 }
@@ -527,7 +527,8 @@ tty_init_nhwindows(int *argcp UNUSED, char **argv UNUSED)
      *    due to ordering of graphics settings
      */
 #if defined(UNIX) || defined(VMS)
-    setbuf(stdout, obuf);
+    if (!is_hero_server)
+        setbuf(stdout, obuf);
 #endif
     gettty();
 
@@ -558,7 +559,8 @@ tty_init_nhwindows(int *argcp UNUSED, char **argv UNUSED)
     ttyDisplay->lastwin = WIN_ERR;
 
 #ifdef RESIZABLE
-    (void) signal(SIGWINCH, (SIG_RET_TYPE) winch_handler);
+    if (!is_hero_server)
+        (void) signal(SIGWINCH, (SIG_RET_TYPE) winch_handler);
 #endif
 
     tty_clear_nhwindow(BASE_WINDOW);
@@ -1949,7 +1951,7 @@ tty_display_nhwindow(
         FALLTHROUGH;
         /*FALLTHRU*/
     case NHW_BASE:
-        (void) fflush(stdout);
+        (void) fflush(tty_out);
         break;
     case NHW_TEXT:
         cw->maxcol = ttyDisplay->cols; /* force full-screen mode */
@@ -3745,7 +3747,7 @@ void
 tty_mark_synch(void)
 {
     HUPSKIP();
-    (void) fflush(stdout);
+    (void) fflush(tty_out);
 }
 
 void
@@ -3761,7 +3763,7 @@ tty_wait_synch(void)
         tty_display_nhwindow(WIN_MAP, FALSE);
         if (ttyDisplay->inmore) {
             addtopl("--More--");
-            (void) fflush(stdout);
+            (void) fflush(tty_out);
         } else if (ttyDisplay->inread > program_state.gameover) {
             /* this can only happen if we were reading and got interrupted */
             ttyDisplay->toplin = TOPLINE_SPECIAL_PROMPT;
@@ -3769,7 +3771,7 @@ tty_wait_synch(void)
             (void) tty_doprev_message();
             (void) tty_doprev_message();
             ttyDisplay->intr++;
-            (void) fflush(stdout);
+            (void) fflush(tty_out);
         }
     }
 }
@@ -4210,7 +4212,7 @@ tty_raw_print(const char *str)
 #endif /* MICRO || WIN32CON */
 #if !defined(MICRO)
     puts(str);
-    (void) fflush(stdout);
+    (void) fflush(tty_out);
 #if defined(WIN32CON)
     if (wincon_rawprint_behavior == 0)
         puts("\r\n");
@@ -4245,7 +4247,7 @@ tty_raw_print_bold(const char *str)
 #endif
 #endif /* MICRO || WIN32CON */
 #if !defined(MICRO)
-    (void) fputs(str, stdout);
+    (void) fputs(str, tty_out);
 #if defined(WIN32CON)
     if (wincon_rawprint_behavior == 0)
         puts("\r\n");
@@ -4266,7 +4268,7 @@ tty_raw_print_bold(const char *str)
 #endif /* MICRO || WIN32CON */
 #if !defined(MICRO)
     puts("");
-    (void) fflush(stdout);
+    (void) fflush(tty_out);
 #if defined(WIN32CON)
     puts("\r\n");
 #endif
@@ -4291,7 +4293,7 @@ tty_nhgetch(void)
     HUPSKIP_RESULT('\033');
     print_vt_code1(AVTC_INLINE_SYNC);
     term_curs_set(1);
-    (void) fflush(stdout);
+    (void) fflush(tty_out);
     /* Note: if raw_print() and wait_synch() get called to report terminal
      * initialization problems, then wins[] and ttyDisplay might not be
      * available yet.  Such problems will probably be fatal before we get
@@ -4370,7 +4372,7 @@ tty_nh_poskey(coordxy *x UNUSED, coordxy *y UNUSED, int *mod UNUSED)
         if (!i && mod && (*mod == 0 || *mod == EOF))
             i = '\033'; /* map NUL or EOF to ESC, nethack doesn't expect either */
     } else {
-        (void) fflush(stdout);
+        (void) fflush(tty_out);
         /* Note: if raw_print() and wait_synch() get called to report terminal
          * initialization problems, then wins[] and ttyDisplay might not be
          * available yet.  Such problems will probably be fatal before we get
@@ -5559,6 +5561,54 @@ play_usersound_via_idx(int idx, int volume)
 #undef HUPSKIP
 #undef HUPSKIP_RESULT
 #undef ttypanic
+
+/* state in this file that belongs to the hero's screen; see hero.c */
+void
+wintty_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(BASE_WINDOW);
+    HERO_STATE(wins);
+    HERO_STATE(ttyDisplay);
+#ifdef CLIPPING
+    HERO_STATE(clipping);
+    HERO_STATE(clipx);
+    HERO_STATE(clipxmax);
+    HERO_STATE(clipy);
+    HERO_STATE(clipymax);
+#endif
+#if defined(ASCIIGRAPH)
+    HERO_STATE(GFlag);
+#endif
+#ifdef TTY_PERM_INVENT
+    HERO_STATE(tty_perminv_placement);
+    HERO_STATE(bordercol);
+    HERO_STATE(ttyinvmode);
+    HERO_STATE(inuse_only_start);
+    HERO_STATE(done_tty_perm_invent_init);
+    HERO_STATE(slot_tracker);
+    HERO_STATE(ttyinv_slots_used);
+    HERO_STATE(last_glyph_reset_when);
+#endif
+#ifdef TTY_TILES_ESCCODES
+    HERO_STATE(vt_tile_current_window);
+#endif
+    HERO_STATE(tty_menu_promptstyle);
+#ifdef STATUS_HILITES
+    HERO_STATE(tty_colormasks);
+    HERO_STATE(tty_condition_bits);
+    HERO_STATE(tty_status);
+    HERO_STATE(hpbar_percent);
+    HERO_STATE(hpbar_crit_hp);
+    HERO_STATE(fieldorder);
+    HERO_STATE(finalx);
+    HERO_STATE(windowdata_init);
+    HERO_STATE(cond_shrinklvl);
+    HERO_STATE(enclev);
+    HERO_STATE(enc_shrinklvl);
+    HERO_STATE(dlvl_shrinklvl);
+    HERO_STATE(truncation_expected);
+#endif
+}
 
 #endif /* TTY_GRAPHICS */
 

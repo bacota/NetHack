@@ -9,6 +9,12 @@ staticfn void debug_fields(char *);
 #ifndef NODUMPENUMS
 staticfn void dump_enums(void);
 #endif
+staticfn void dump_role_list(const char *, int, const char *(*)(int));
+staticfn const char *role_name(int);
+staticfn const char *race_name(int);
+staticfn const char *gender_name(int);
+staticfn const char *align_name(int);
+staticfn void dump_roles(void);
 ATTRNORETURN staticfn void opt_terminate(void) NORETURN;
 ATTRNORETURN staticfn void opt_usage(const char *) NORETURN;
 ATTRNORETURN staticfn void scores_only(int, char **, const char *) NORETURN;
@@ -43,6 +49,7 @@ static const struct early_opt earlyopts[] = {
     { ARG_DUMPGLYPHIDS, "dumpglyphnames", 12, FALSE },
     { ARG_DUMPMONGEN, "dumpmongen", 10, FALSE },
     { ARG_DUMPWEIGHTS, "dumpweights", 11, FALSE },
+    { ARG_DUMPROLES, "dumproles", 9, FALSE },
 #ifdef WIN32
     { ARG_WINDOWS, "windows", 4, TRUE },
 #endif
@@ -239,6 +246,9 @@ early_options(int *argc_p, char ***argv_p, char **hackdir_p)
             } else if (argcheck(argc, argv, ARG_DUMPWEIGHTS) == 2) {
                 opt_terminate();
                 /*NOTREACHED*/
+            } else if (argcheck(argc, argv, ARG_DUMPROLES) == 2) {
+                opt_terminate();
+                /*NOTREACHED*/
             } else {
 #ifdef CHDIR
                 oldargc = argc;
@@ -286,6 +296,14 @@ early_options(int *argc_p, char ***argv_p, char **hackdir_p)
                 config_error_done();
                 return;
             }
+#ifdef HERO_SERVER
+            /* the whole word is needed */
+            if (!strncmp(arg, "-server=", 8)) {
+                herosrv_start(arg + 8);
+                consume_arg(ndx, argc_p, argv_p), consumed = 1;
+                break;
+            }
+#endif
             /* check for "-s" request to show scores */
             if (lopt(arg,
                      ((ArgValDisallowed | ArgErrComplain)
@@ -630,6 +648,9 @@ argcheck(int argc, char *argv[], enum earlyarg e_arg)
         case ARG_DUMPWEIGHTS:
             dump_weights();
             return 2;
+        case ARG_DUMPROLES:
+            dump_roles();
+            return 2;
 #ifdef CRASHREPORT
         case ARG_BIDSHOW:
             crashreport_bidshow();
@@ -971,5 +992,69 @@ dump_glyphnames(void)
     dump_all_glyphnames(stdout);
 }
 #endif /* !NODUMPENUMS */
+
+staticfn const char *
+role_name(int i)
+{
+    return roles[i].name.m;
+}
+
+staticfn const char *
+race_name(int i)
+{
+    return races[i].noun;
+}
+
+staticfn const char *
+gender_name(int i)
+{
+    return genders[i].adj;
+}
+
+staticfn const char *
+align_name(int i)
+{
+    return aligns[i].adj;
+}
+
+staticfn void
+dump_role_list(const char *what, int n, const char *(*name)(int))
+{
+    int i;
+
+    printf(" \"%s\": [", what);
+    for (i = 0; i < n; ++i)
+        printf("%s\"%s\"", i ? ", " : "", (*name)(i));
+    printf("],\n");
+}
+
+/* --dumproles: which heroes are possible, as JSON for multihero/server; a
+   combination is the positions of role, race, gender and alignment in the
+   lists of names */
+staticfn void
+dump_roles(void)
+{
+    int role, race, gend, algn, nroles, nraces, count = 0;
+
+    for (nroles = 0; roles[nroles].name.m; ++nroles)
+        continue;
+    for (nraces = 0; races[nraces].noun; ++nraces)
+        continue;
+    printf("{\n \"maxHeroes\": %d,\n", MAXHEROES);
+    dump_role_list("roles", nroles, role_name);
+    dump_role_list("races", nraces, race_name);
+    dump_role_list("genders", ROLE_GENDERS, gender_name);
+    dump_role_list("alignments", ROLE_ALIGNS, align_name);
+    printf(" \"combinations\": [");
+    for (role = 0; role < nroles; ++role)
+        for (race = 0; race < nraces; ++race)
+            for (gend = 0; gend < ROLE_GENDERS; ++gend)
+                for (algn = 0; algn < ROLE_ALIGNS; ++algn)
+                    if (validrace(role, race) && validgend(role, race, gend)
+                        && validalign(role, race, algn))
+                        printf("%s[%d, %d, %d, %d]", count++ ? ", " : "",
+                               role, race, gend, algn);
+    printf("]\n}\n");
+}
 
 /*earlyarg.c*/

@@ -509,6 +509,7 @@ mattacku(struct monst *mtmp)
 
     calc_mattacku_vars(mtmp, &ranged, &range2, &foundyou, &youseeit);
 
+    hero_attacked();
     if (!ranged)
         nomul(0);
     if (DEADMONSTER(mtmp))

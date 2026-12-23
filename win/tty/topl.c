@@ -561,6 +561,8 @@ tty_yn_function(
 
 /* shared by tty_getmsghistory() and tty_putmsghistory() */
 static char **snapshot_mesgs = 0;
+static int snapshot_next = 0;
+static boolean is_msghistory_restored = FALSE;
 
 /* collect currently available message history data into a sequential array;
    optionally, purge that data from the active circular buffer set as we go */
@@ -645,17 +647,16 @@ free_msghistory_snapshot(
 char *
 tty_getmsghistory(boolean init)
 {
-    static int nxtidx;
     char *nextmesg;
     char *result = 0;
 
     if (init) {
         msghistory_snapshot(FALSE);
-        nxtidx = 0;
+        snapshot_next = 0;
     }
 
     if (snapshot_mesgs) {
-        nextmesg = snapshot_mesgs[nxtidx++];
+        nextmesg = snapshot_mesgs[snapshot_next++];
         if (nextmesg) {
             result = (char *) nextmesg;
         } else {
@@ -685,17 +686,16 @@ tty_getmsghistory(boolean init)
 void
 tty_putmsghistory(const char *msg, boolean restoring_msghist)
 {
-    static boolean initd = FALSE;
     int idx;
 
-    if (restoring_msghist && !initd) {
+    if (restoring_msghist && !is_msghistory_restored) {
         /* we're restoring history from the previous session, but new
            messages have already been issued this session ("Restoring...",
            for instance); collect current history (ie, those new messages),
            and also clear it out so that nothing will be present when the
            restored ones are being put into place */
         msghistory_snapshot(TRUE);
-        initd = TRUE;
+        is_msghistory_restored = TRUE;
 #ifdef DUMPLOG_CORE
         /* this suffices; there's no need to scrub saved_pline[] pointers */
         gs.saved_pline_index = 0;
@@ -744,8 +744,17 @@ tty_putmsghistory(const char *msg, boolean restoring_msghist)
         }
         /* now release the snapshot */
         free_msghistory_snapshot(TRUE);
-        initd = FALSE; /* reset */
+        is_msghistory_restored = FALSE; /* reset */
     }
+}
+
+/* state in this file that belongs to the hero's screen; see hero.c */
+void
+topl_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(snapshot_mesgs);
+    HERO_STATE(snapshot_next);
+    HERO_STATE(is_msghistory_restored);
 }
 
 #endif /* TTY_GRAPHICS */

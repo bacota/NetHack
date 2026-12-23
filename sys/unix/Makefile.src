@@ -54,9 +54,9 @@ TARGETPFX ?=
 #
 # for UNIX systems
 SYSSRC ?= ../sys/share/ioctl.c ../sys/share/unixtty.c ../sys/unix/unixmain.c \
-	../sys/unix/unixunix.c ../sys/unix/unixres.c
+	../sys/unix/unixunix.c ../sys/unix/unixres.c ../sys/unix/herosrv.c
 SYSOBJ ?= $(TARGETPFX)ioctl.o $(TARGETPFX)unixmain.o $(TARGETPFX)unixtty.o \
-	$(TARGETPFX)unixunix.o $(TARGETPFX)unixres.o
+	$(TARGETPFX)unixunix.o $(TARGETPFX)unixres.o $(TARGETPFX)herosrv.o
 #
 # for Systos
 # SYSSRC ?= ../sys/atari/tos.c ../sys/share/pcmain.c ../sys/share/pcsys.c \
@@ -540,7 +540,7 @@ SYSCSRC ?= ../sys/share/pcmain.c ../sys/share/pcsys.c \
 	../sys/share/pmatchregex.c ../sys/share/posixregex.c \
 	../sys/share/random.c \
 	../sys/share/ioctl.c ../sys/share/unixtty.c ../sys/unix/unixmain.c \
-	../sys/unix/unixunix.c ../sys/unix/unixres.c
+	../sys/unix/unixunix.c ../sys/unix/unixres.c ../sys/unix/herosrv.c
 SYSCXXSRC ?= ../sys/share/cppregex.cpp
 
 # all windowing-system-dependent .c (for dependencies and such)
@@ -935,6 +935,8 @@ $(TARGETPFX)random.o: ../sys/share/random.c $(HACK_H)
 	$(TARGET_CC) $(TARGET_CFLAGS) -c -o $@ ../sys/share/random.c
 $(TARGETPFX)unixtty.o: ../sys/share/unixtty.c $(HACK_H)
 	$(TARGET_CC) $(TARGET_CFLAGS) -c -o $@ ../sys/share/unixtty.c
+$(TARGETPFX)herosrv.o: ../sys/unix/herosrv.c $(HACK_H)
+	$(TARGET_CC) $(TARGET_CFLAGS) -c -o $@ ../sys/unix/herosrv.c
 $(TARGETPFX)unixmain.o: ../sys/unix/unixmain.c $(HACK_H) ../include/dlb.h
 	$(TARGET_CC) $(TARGET_CFLAGS) -c -o $@ ../sys/unix/unixmain.c
 $(TARGETPFX)unixres.o: ../sys/unix/unixres.c $(CONFIG_H)

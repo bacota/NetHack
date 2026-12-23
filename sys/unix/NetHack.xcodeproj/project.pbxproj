@@ -129,6 +129,7 @@
 		31B8A3F021A23D420055BD01 /* unixtty.c in Sources */ = {isa = PBXBuildFile; fileRef = 31B8A3EE21A23D420055BD01 /* unixtty.c */; };
 		31B8A3F521A23DD10055BD01 /* unixunix.c in Sources */ = {isa = PBXBuildFile; fileRef = 31B8A3F221A23DD10055BD01 /* unixunix.c */; };
 		31B8A3F621A23DD10055BD01 /* unixmain.c in Sources */ = {isa = PBXBuildFile; fileRef = 31B8A3F321A23DD10055BD01 /* unixmain.c */; };
+		F50818352F6F564300D2AAFA /* herosrv.c in Sources */ = {isa = PBXBuildFile; fileRef = F50818342F6F564300D2AAFA /* herosrv.c */; };
 		31B8A3F721A23DD10055BD01 /* unixres.c in Sources */ = {isa = PBXBuildFile; fileRef = 31B8A3F421A23DD10055BD01 /* unixres.c */; };
 		31B8A3FE21A23E6E0055BD01 /* termcap.c in Sources */ = {isa = PBXBuildFile; fileRef = 31B8A3FA21A23E6E0055BD01 /* termcap.c */; };
 		31B8A3FF21A23E6E0055BD01 /* topl.c in Sources */ = {isa = PBXBuildFile; fileRef = 31B8A3FB21A23E6E0055BD01 /* topl.c */; };
@@ -515,6 +516,7 @@
 		31B8A3EE21A23D420055BD01 /* unixtty.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = unixtty.c; path = ../share/unixtty.c; sourceTree = "<group>"; };
 		31B8A3F221A23DD10055BD01 /* unixunix.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = unixunix.c; sourceTree = "<group>"; };
 		31B8A3F321A23DD10055BD01 /* unixmain.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = unixmain.c; sourceTree = "<group>"; };
+		F50818342F6F564300D2AAFA /* herosrv.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = herosrv.c; sourceTree = "<group>"; };
 		31B8A3F421A23DD10055BD01 /* unixres.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = unixres.c; sourceTree = "<group>"; };
 		31B8A3FA21A23E6E0055BD01 /* termcap.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = termcap.c; path = ../../win/tty/termcap.c; sourceTree = "<group>"; };
 		31B8A3FB21A23E6E0055BD01 /* topl.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = topl.c; path = ../../win/tty/topl.c; sourceTree = "<group>"; };
@@ -1030,6 +1032,7 @@
 			isa = PBXGroup;
 			children = (
 				31B8A3F321A23DD10055BD01 /* unixmain.c */,
+				F50818342F6F564300D2AAFA /* herosrv.c */,
 				31B8A3F421A23DD10055BD01 /* unixres.c */,
 				31B8A3F221A23DD10055BD01 /* unixunix.c */,
 			);
@@ -1953,6 +1956,7 @@
 				31B8A3B921A238060055BD01 /* zap.c in Sources */,
 				31B8A38421A238060055BD01 /* do_name.c in Sources */,
 				31B8A3C421A238060055BD01 /* apply.c in Sources */,
+				F50818352F6F564300D2AAFA /* herosrv.c in Sources */,
 				31B8A3F721A23DD10055BD01 /* unixres.c in Sources */,
 				F50818332F6F564300D2AAFA /* hero.c in Sources */,
 				F50818312F6F564300D2AAFA /* iactions.c in Sources */,

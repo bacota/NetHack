@@ -154,7 +154,12 @@ main(int argc, char *argv[])
     panictrace_setsignals(TRUE);
 #endif
 #endif
-    exact_username = whoami();
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        exact_username = TRUE; /* herosrv_hero() sets it */
+    else
+#endif
+        exact_username = whoami();
 
     /*
      * It seems you really want to play.
@@ -168,6 +173,10 @@ main(int argc, char *argv[])
 #endif
 
     process_options(argc, argv); /* command line options */
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        herosrv_hero();
+#endif
 #ifdef WINCHAIN
     commit_windowchain();
 #endif
@@ -186,16 +195,22 @@ main(int argc, char *argv[])
         gc.catmore = DEF_PAGER;
 #endif
 #ifdef MAIL
-    getmailstatus();
+    if (!is_hero_server)
+        getmailstatus();
 #endif
 
     /* wizard mode access is deferred until here */
     set_playmode(); /* sets plname to "wizard" for wizard mode */
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        herosrv_name(); /* heroes keep their names even then */
+#endif
     /* hide any hyphens from plnamesuffix() */
     gp.plnamelen = exact_username ? (int) strlen(svp.plname) : 0;
     /* strip role,race,&c suffix; calls askname() if plname[] is empty
        or holds a generic user name like "player" or "games" */
-    plnamesuffix();
+    if (!is_hero_server)
+        plnamesuffix();
 
     if (wizard) {
         /* use character name rather than lock letter for file names */
@@ -285,7 +300,7 @@ main(int argc, char *argv[])
            in which case we try to restore under the new name
            and skip selection this time if that didn't succeed */
         if (!iflags.renameinprogress || iflags.defer_plname || neednewlock) {
-            if (!plsel_once)
+            if (!plsel_once && !is_hero_server)
                 player_selection();
             plsel_once = TRUE;
             if (neednewlock && *svp.plname)

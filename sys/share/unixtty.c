@@ -198,6 +198,8 @@ speednum(speed_t speed)
 static void
 setctty(void)
 {
+    if (is_hero_server)
+        return;
     if (STTY(&curttyb) < 0 || STTY2(&curttyb2) < 0)
         perror("NetHack (setctty)");
 }
@@ -210,6 +212,16 @@ setctty(void)
 void
 gettty(void)
 {
+#ifdef HERO_SERVER
+    if (is_hero_server) { /* there is no terminal, only its emulation */
+        erase_char = '\177';
+        kill_char = '\025'; /* ^U */
+        intr_char = nonesuch;
+        herosrv_screen_size(&LI, &CO);
+        settty_needed = TRUE;
+        return;
+    }
+#endif
     if (GTTY(&inittyb) < 0 || GTTY2(&inittyb2) < 0)
         perror("NetHack (gettty)");
     curttyb = inittyb;
@@ -238,6 +250,10 @@ settty(const char *s)
 #endif
     if (s)
         raw_print(s);
+    if (is_hero_server) {
+        settty_needed = FALSE;
+        return;
+    }
     if (STTY(&inittyb) < 0 || STTY2(&inittyb2) < 0)
         perror("NetHack (settty)");
     iflags.echo = (inittyb.echoflgs & ECHO) ? ON : OFF;
@@ -305,7 +321,9 @@ setftty(void)
     /* If an interrupt character is used, it will be overridden and
      * set to ^C.
      */
-    if (intr_char != nonesuch && curttyb2.intr_sym != '\003') {
+    if (is_hero_server)
+        change = 0;
+    else if (intr_char != nonesuch && curttyb2.intr_sym != '\003') {
         curttyb2.intr_sym = '\003';
         change++;
     }
@@ -323,6 +341,8 @@ void intron(void) /* enable kbd interrupts if enabled when game started */
 {
 #ifdef TTY_GRAPHICS
     /* Ugly hack to keep from changing tty modes for non-tty games -dlc */
+    if (is_hero_server)
+        return;
     if (WINDOWPORT(tty) && intr_char != nonesuch
         && curttyb2.intr_sym != '\003') {
         curttyb2.intr_sym = '\003';
@@ -335,6 +355,8 @@ void introff(void) /* disable kbd interrupts if required*/
 {
 #ifdef TTY_GRAPHICS
     /* Ugly hack to keep from changing tty modes for non-tty games -dlc */
+    if (is_hero_server)
+        return;
     if (WINDOWPORT(tty) && curttyb2.intr_sym != nonesuch) {
         curttyb2.intr_sym = nonesuch;
         setctty();

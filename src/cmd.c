@@ -5727,7 +5727,7 @@ dosuspend_core(void)
 {
 #ifdef SUSPEND
     /* Does current window system support suspend? */
-    if ((*windowprocs.win_can_suspend)()) {
+    if ((*windowprocs.win_can_suspend)() && !is_hero_server) {
         time_t now = getnow();
 
         urealtime.realtime += timet_delta(now, urealtime.start_timing);
@@ -5748,6 +5748,10 @@ dosh_core(void)
 #ifdef SHELL
     time_t now = getnow();
 
+    if (is_hero_server) {
+        Norep(cmdnotavail, "#shell");
+        return ECMD_OK;
+    }
     urealtime.realtime += timet_delta(now, urealtime.start_timing);
     urealtime.start_timing = now; /* (see dosuspend_core) */
     /* access restrictions, if any, are handled in port code */
