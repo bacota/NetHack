@@ -1391,6 +1391,12 @@ save_currentstate(void)
         || program_state.in_self_recover
         || program_state.in_checkpoint)
         return;
+#ifdef HERO_SERVER
+    if (is_hero_server) { /* it writes complete saves instead */
+        herosrv_save_soon();
+        return;
+    }
+#endif
 
     program_state.in_checkpoint++;
     if (flags.ins_chkpt) {

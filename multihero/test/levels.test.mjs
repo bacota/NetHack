@@ -23,7 +23,7 @@ function scene(name, run, options = {}) {
     });
 }
 
-const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,time,!splash_screen,!safe_wait';
+const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,time,!safe_wait';
 const LEVEL_TELEPORT = '\x16';
 const TELEPORT = '\x14';
 const SHOW_MAP = '\x06';

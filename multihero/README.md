@@ -4,9 +4,8 @@ A server that runs NetHack games and a client for the browser. The design is
 in `DEVEL/multihero-plan.md`; it is being built in stages.
 
 A game has one to six heroes, each played in a browser of their own. **With
-more than one, it is not finished yet**: such a game can't be saved, so it is
-lost when the server stops, and shops and quests don't know yet that there are
-several heroes.
+more than one, it is not finished yet**: shops and quests don't know yet that
+there are several heroes.
 
 Heroes can go their own ways, and are all in the same turn wherever they are.
 They can attack each other; the game asks first, unless the `confirm` option is
@@ -32,15 +31,42 @@ the server listens. It has no encryption of its own: to let others in, put a
 reverse proxy with TLS in front, and give the address that players see with
 `--origin https://...` if the proxy changes the `Host` header.
 
-^C saves the games with one hero and stops the server. They go on when their players come
+^C saves all games and stops the server. They go on when their players come
 back.
+
+## Saving, leaving and coming back
+
+The game is also written to disk every 100 turns, and soon after somebody has
+changed levels. If the engine crashes, or the whole computer does, it goes on
+from there. The old saved game is replaced only when the new one is complete.
+
+- **A player who closes the page** can come back within two minutes as if
+  nothing had happened. After that the others play on: the hero passes turns,
+  and is set aside, off the map, once nothing has threatened them for 20 turns.
+  No time passes for them, and they return with their player.
+- **When nobody is left**, the game is saved and stops.
+- **The `S` command** saves a game with one player. With several it is a
+  suggestion, and the game is saved when everybody who is there agrees.
+- **A saved game goes on** when everybody is back. If some are missing, the
+  others can agree to go on without them; the heroes of the missing ones are
+  set aside. By default this takes more than half of the players. Whoever
+  creates the game can choose *everyone*, *more than half* or *anyone*. A week
+  after the game was saved, anybody may go on alone.
+- **A time limit for an action** can be set when the game is created. Then a
+  hero whose player is too slow passes turns until the player presses a key.
+- A game that was never started is deleted after a week.
+
+An engine can only read games that it has saved itself. The server therefore
+keeps a copy of each engine that some game needs, in `.engines` in the
+directory for the games, and goes on using it for that game after an update.
 
 ## Tests
 
     npm test                # needs a C compiler; several minutes
     npm run test:browser    # npx playwright install chromium, once
 
-`NH_TESTTURNS=3000 npm test` plays shorter games in `regression` and `heroes`.
+`NH_TESTTURNS=3000 npm test` plays shorter games in `regression` and `heroes`,
+and `NH_TESTSEEDS` says how many.
 
 | Test | What it shows |
 |---|---|
@@ -51,4 +77,6 @@ back.
 | `heroes` | games with several heroes, fuzzed and played by scripted clients |
 | `scenes` | what heroes do to each other, played by script in wizard mode |
 | `levels` | heroes on different levels, likewise |
+| `saving` | saving and going on, fuzzed and by script; a game that is restored and saved again is the same |
+| `several` | the server with several players: votes, absent players, time limits, crashes |
 | `browser/` | the client in Chromium |

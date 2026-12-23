@@ -45,16 +45,30 @@ cd "$out"
 sed -i "s/^CCFLAGS = -g\$/CCFLAGS = -g -O2 -Wno-unused-result $testflag/" \
     sys/unix/hints/include/compiler.501
 log=$out/build.log
-{
+# in a function with a subshell: "set -e" has no effect in what stands before
+# "||", so a failed make would go unnoticed and leave the old engine there
+build() (
+    set -e
     (cd sys/unix && sh setup.sh hints/linux.501)
-    # shellcheck disable=SC2086
-    make -j"$(nproc)" $sanitize MYCFLAGS='-Dluai_makeseed\(\)=1u' all
+    # twice, because in src/ and util/ hacklib.a is made at the same time and
+    # one may see the other's unfinished file; a real error stays an error
+    for _ in 1 2; do
+        # shellcheck disable=SC2086
+        make -j"$(nproc)" $sanitize MYCFLAGS='-Dluai_makeseed\(\)=1u' all \
+            && made=1 && break
+    done
+    [ "${made:-}" ]
     [ -f playground/perm ] || make $sanitize install
     # by renaming, because the old ones may be in use by a running game
     for f in src/nethack dat/nhdat; do
         cp "$f" playground/new && mv playground/new "playground/${f##*/}"
     done
-} > "$log" 2>&1 || { tail -40 "$log" >&2; exit 1; }
+)
+set +e
+build > "$log" 2>&1
+status=$?
+set -e
+[ $status -eq 0 ] || { tail -40 "$log" >&2; exit 1; }
 
 # a stack trace from gdb takes seconds and isn't needed in tests
 sed -i -e 's/^PANICTRACE_GDB=.*/PANICTRACE_GDB=0/' \

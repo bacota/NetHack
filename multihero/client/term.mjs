@@ -39,9 +39,10 @@ export function createTerminal(element, send) {
         convertEol: true,        // see EMULATION in server/clients/terminal.mjs
     });
     term.open(element);
-    window.addEventListener('resize', () => {
+    // also when a line above the terminal appears or goes
+    new ResizeObserver(() => {
         term.options.fontSize = fitFontSize(element);
-    });
+    }).observe(element);
     term.onData((data) => {
         // the game reads single bytes
         const bytes = Array.from(data, (ch) => ch.codePointAt(0)).filter((code) => code <= 0xff);

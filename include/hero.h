@@ -50,6 +50,35 @@ struct hero_visit {
 #define for_each_hero_here(i) \
     for ((i) = next_hero_here(-1); (i) >= 0; (i) = next_hero_here(i))
 
+/* what a hero remembers of a level */
+struct level_memory {
+    struct level_memory *next;
+    int ledger;
+    int glyph[COLNO][ROWNO];
+    uchar seenv[COLNO][ROWNO];
+    uchar waslit[COLNO][ROWNO];
+    schar lastseentyp[COLNO][ROWNO];
+};
+
+/* What a saved game with several heroes, or of a server, says about each of
+   them besides the variables that every saved game has. */
+struct hero_extra {
+    boolean is_gone;
+    boolean is_aside;           /* see hero_set_aside() */
+    long aside_since;
+    coordxy aside_x, aside_y;
+    unsigned m_id;              /* gy.youmonst.m_id */
+    unsigned ball_id, chain_id; /* if they lie on the floor */
+    /* a save has to be possible while a hero can't act */
+    int helpless;               /* gm.multi if negative */
+    int afternmv;               /* a number in helpless_ends[] */
+    char reason[BUFSZ], nomovemsg[BUFSZ];
+    aligntyp p_aligntyp;        /* for prayer_done() */
+    int p_trouble, p_type;
+    unsigned stealoid, stealmid; /* for stealarm() */
+    short corpsenm_digested;    /* for Finish_digestion() */
+};
+
 /* is this the game of a server?  See sys/unix/herosrv.c */
 #ifndef HERO_SERVER
 #define is_hero_server FALSE

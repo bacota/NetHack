@@ -640,6 +640,16 @@ nhwindows_hangup(void)
         windowprocs.win_getmsghistory = previnterface_getmsghistory;
 }
 
+#ifdef NH_TESTSEED
+/* give the active hero an interface that does nothing; herosrv.c makes one
+   that records from it */
+void
+silent_windowprocs(void)
+{
+    windowprocs = hup_procs;
+}
+#endif
+
 staticfn void
 hup_exit_nhwindows(const char *lastgasp)
 {

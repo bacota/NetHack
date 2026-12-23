@@ -5,6 +5,7 @@
 import { createTerminal } from './term.mjs';
 
 const RETRY_MS = 2000;
+const NOTICE_MS = 10_000;
 const ASPECTS = [
     ['role', 'roles'], ['race', 'races'], ['gender', 'genders'], ['align', 'alignments'],
 ];
@@ -76,16 +77,54 @@ function showLinks() {
     }));
 }
 
+const nameOf = (place) => places[place]?.hero?.name ?? 'another player';
+
 function showPlaces() {
-    $('places').replaceChildren(...places.map(({ hero, isConnected }, i) => {
+    $('places').replaceChildren(...places.map(({ hero, isConnected, fate }, i) => {
         const item = document.createElement('li');
         const who = i === ownPlace ? 'You' : `Player ${i + 1}`;
         const what = hero
             ? [hero.name, hero.gender, hero.align, hero.race, hero.role].filter(Boolean).join(' ')
             : 'no hero yet';
-        item.textContent = `${who}: ${what}${isConnected ? '' : ' (not connected)'}`;
+        const state = fate ? ' (no longer in the game)' : isConnected ? '' : ' (not connected)';
+        item.textContent = `${who}: ${what}${state}`;
         return item;
     }));
+}
+
+// a saved game that waits for its players
+function showSaved({ saved, start }) {
+    $('hero-form').hidden = Boolean(saved);
+    $('saved-hint').hidden = !saved;
+    $('start-vote').hidden = !start?.isAllowed || Boolean(places[ownPlace]?.fate);
+    $('lobby-title').textContent = saved ? 'Saved game' : 'Your hero';
+    if (!saved)
+        return;
+    $('hero-waiting').hidden = true;
+    $('start').hidden = true;
+    $('saved-hint').textContent = `The game was saved${saved.turn ? ` in turn ${saved.turn}` : ''} on `
+        + `${new Date(saved.at).toLocaleString()}. It goes on when all players are back.`;
+    const yes = start?.yes ?? [];
+    $('start-votes').textContent = yes.length
+        ? `Agreed: ${yes.map(nameOf).join(', ')}. Everyone who is here must agree.` : '';
+    $('vote-start').disabled = yes.includes(ownPlace);
+}
+
+function showMissing() {
+    const missing = places.filter(({ isConnected, fate }) => !isConnected && !fate)
+        .map(({ hero, isAside }) => `${hero?.name}${isAside ? ' (set aside)' : ''}`);
+    $('missing').hidden = !missing.length;
+    $('missing').textContent = `Not here: ${missing.join(', ')}`;
+}
+
+function showProposal(proposal) {
+    $('save-vote').hidden = !proposal || isOver;
+    if (!proposal)
+        return;
+    const others = proposal.yes.filter((place) => place !== proposal.by).map(nameOf);
+    $('save-votes').textContent = `${proposal.by === ownPlace ? 'You suggest' : `${nameOf(proposal.by)} suggests`}`
+        + ` to save the game and stop.${others.length ? ` Agreed: ${others.join(', ')}.` : ''}`;
+    $('vote-save').hidden = proposal.yes.includes(ownPlace);
 }
 
 const FATES = {
@@ -120,27 +159,37 @@ const onMessage = {
         $('start').hidden = ownPlace !== 0 || !isChosen || places.length === 1;
         $('hero-waiting').hidden = !isChosen;
         showPlaces();
+        showSaved(message);
+        showMissing();
         if (message.state === 'gathering') {
             show('lobby');
         } else if (message.state === 'running') {
-            isOver = false;
+            isOver = Boolean(places[ownPlace]?.fate);
             showTerminal();
         }
+        showProposal(message.proposal);
     },
     waiting({ place }) {
         if (isOver)
             return;             // it's among the others now
         $('status').textContent = place === ownPlace ? 'Your turn'
-            : `Waiting for ${places[place]?.hero?.name ?? 'another player'}`;
+            : `Waiting for ${nameOf(place)}`;
     },
-    ended({ state, how, log = '' }) {
+    restarted({ turn }) {
+        showProblem(`The game had crashed. It goes on from turn ${turn}.`);
+        setTimeout(showProblem, NOTICE_MS, '');
+    },
+    ended({ state, how, isSaved, log = '' }) {
         isOver = true;
         showTerminal();
         $('status').textContent = {
             saved: 'The game is saved. Reload the page to go on.',
-            crashed: 'The game has crashed.',
+            crashed: isSaved ? 'The game has crashed. Reload the page to go on from when it was last saved.'
+                : 'The game has crashed.',
             left: `${FATES[how] ?? 'Your hero has left the game.'} The others play on.`,
         }[state] ?? 'The game is over.';
+        $('save-vote').hidden = true;
+        $('missing').hidden = true;
         $('log').hidden = !log;
         $('log-text').textContent = log;
     },
@@ -192,7 +241,8 @@ $('create-form').addEventListener('submit', (event) => {
     showProblem('');
     event.submitter.disabled = true;
     send({ type: 'create', password: $('password').value,
-        places: Number($('places-wanted').value) });
+        places: Number($('places-wanted').value), restart: $('restart').value,
+        actionSeconds: Number($('action-seconds').value) });
 });
 $('hero-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -206,6 +256,13 @@ $('start').addEventListener('click', () => {
     showProblem('');
     send({ type: 'start' });
 });
+for (const [id, on, yes] of [['vote-start', 'start', true], ['vote-save', 'save', true], ['vote-play', 'save', false]])
+    $(id).addEventListener('click', () => {
+        showProblem('');
+        send({ type: 'vote', on, yes });
+        if ($('game').hidden === false)
+            terminal?.focus();
+    });
 for (const [key] of ASPECTS)
     $(key).addEventListener('change', updateChoices);
 window.addEventListener('hashchange', () => location.reload());

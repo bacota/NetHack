@@ -5,6 +5,9 @@
 
 #include "hack.h"
 #include "tcap.h" /* for TERMLIB and ASCIIGRAPH */
+#if defined(UNIX) && !defined(SFCTOOL)
+#include <sys/stat.h> /* chmod() */
+#endif
 
 #if defined(MICRO)
 extern int dotcnt; /* shared with save */
@@ -22,7 +25,14 @@ staticfn struct fruit *loadfruitchn(NHFILE *);
 staticfn void freefruitchn(struct fruit *);
 staticfn void rest_levl(NHFILE *);
 staticfn void rest_stairs(NHFILE *);
+staticfn void rest_context(NHFILE *);
+staticfn void rest_text(NHFILE *, char *);
+staticfn void rest_hero_extra(NHFILE *, struct hero_extra *);
+staticfn void rest_level_memory(NHFILE *);
+staticfn void rest_hero(NHFILE *);
+staticfn void rest_heroes(NHFILE *, int, int);
 #ifndef SFCTOOL
+ATTRNORETURN staticfn void wrong_heroes(int) NORETURN;
 staticfn void ghostfruit(struct obj *);
 staticfn boolean restgamestate(NHFILE *);
 staticfn void restlevelstate(void);
@@ -101,10 +111,29 @@ find_lev_obj(void)
            is on, rather than just an arbitrary one */
         if (u.uz.dlevel) { /* 0 during full restore until current level */
             /* handle uchain and uball when they're on the floor */
-            if (otmp->owornmask & (W_BALL | W_CHAIN))
-                setworn(otmp, otmp->owornmask);
+            if (otmp->owornmask & (W_BALL | W_CHAIN)) {
+                if (gh.nheroes == 1)
+                    setworn(otmp, otmp->owornmask);
+                else if (program_state.restoring == REST_CURRENT_LEVEL)
+                    hero_restores_chain(otmp);
+            }
         }
     }
+}
+
+/* the game can't be restored by this program as it was started; leave the
+   file as it is */
+ATTRNORETURN staticfn void
+wrong_heroes(int nheroes)
+{
+    clearlocks();
+    exit_nhwindows((char *) 0);
+#ifdef UNIX
+    (void) chmod(fqname(gs.SAVEF, SAVEPREFIX, 0), FCMASK);
+#endif
+    if (nheroes > 1 && !is_hero_server)
+        error("This saved game has %d heroes; it needs a server.", nheroes);
+    error("This saved game has %d heroes, not %d.", nheroes, gh.nheroes);
 }
 
 /* Things that were marked "in_use" when the game was saved (ex. via the
@@ -527,13 +556,210 @@ ghostfruit(struct obj *otmp)
 #define SYSOPT_CHECK_SAVE_UID TRUE
 #endif
 
+staticfn void
+rest_context(NHFILE *nhfp)
+{
+    Sfi_context_info(nhfp, &svc.context, "gamestate-context");
+    relative_time_to_moves(&svc.context.seer_turn);
+    relative_time_to_moves(&svc.context.digging.lastdigtime);
+    svc.context.warntype.species = (ismnum(svc.context.warntype.speciesidx))
+                                  ? &mons[svc.context.warntype.speciesidx]
+                                  : (struct permonst *) 0;
+}
+
+/* read what save_text() has written, into a buffer of size BUFSZ */
+staticfn void
+rest_text(NHFILE *nhfp, char *buf)
+{
+    int len = 0;
+
+    Sfi_int(nhfp, &len, "hero-text_length");
+    if (len < 0 || len > BUFSZ - 1)
+        panic("rest_text: length %d", len);
+    if (len)
+        Sfi_char(nhfp, buf, "hero-text", len);
+    buf[len] = '\0';
+}
+
+staticfn void
+rest_hero_extra(NHFILE *nhfp, struct hero_extra *extra)
+{
+    Sfi_boolean(nhfp, &extra->is_gone, "hero-is_gone");
+    Sfi_boolean(nhfp, &extra->is_aside, "hero-is_aside");
+    Sfi_long(nhfp, &extra->aside_since, "hero-aside_since");
+    Sfi_coordxy(nhfp, &extra->aside_x, "hero-aside_x");
+    Sfi_coordxy(nhfp, &extra->aside_y, "hero-aside_y");
+    Sfi_unsigned(nhfp, &extra->m_id, "hero-m_id");
+    Sfi_unsigned(nhfp, &extra->ball_id, "hero-ball_id");
+    Sfi_unsigned(nhfp, &extra->chain_id, "hero-chain_id");
+    Sfi_int(nhfp, &extra->helpless, "hero-helpless");
+    Sfi_int(nhfp, &extra->afternmv, "hero-afternmv");
+    rest_text(nhfp, extra->reason);
+    rest_text(nhfp, extra->nomovemsg);
+    Sfi_aligntyp(nhfp, &extra->p_aligntyp, "hero-p_aligntyp");
+    Sfi_int(nhfp, &extra->p_trouble, "hero-p_trouble");
+    Sfi_int(nhfp, &extra->p_type, "hero-p_type");
+    Sfi_unsigned(nhfp, &extra->stealoid, "hero-stealoid");
+    Sfi_unsigned(nhfp, &extra->stealmid, "hero-stealmid");
+    Sfi_short(nhfp, &extra->corpsenm_digested, "hero-corpsenm_digested");
+}
+
+staticfn void
+rest_level_memory(NHFILE *nhfp)
+{
+    struct level_memory *mem, *first = 0, **last = &first;
+    int i, n, run = 0, count = 0, glyph = 0;
+    uchar seenv = 0, waslit = 0;
+    schar typ = 0;
+    const int cells = COLNO * ROWNO;
+
+    Sfi_int(nhfp, &count, "memory-count");
+    for (n = 0; n < count; ++n) {
+        mem = (struct level_memory *) alloc(sizeof *mem);
+        Sfi_int(nhfp, &mem->ledger, "memory-ledger");
+        for (i = 0; i < cells;) {
+            Sfi_int(nhfp, &run, "memory-run");
+            Sfi_int(nhfp, &glyph, "memory-glyph");
+            Sfi_uchar(nhfp, &seenv, "memory-seenv");
+            Sfi_uchar(nhfp, &waslit, "memory-waslit");
+            Sfi_schar(nhfp, &typ, "memory-lastseentyp");
+            if (run < 1 || run > cells - i)
+                panic("rest_level_memory: run of %d", run);
+            for (; run > 0; --run, ++i) {
+                (&mem->glyph[0][0])[i] = glyph;
+                (&mem->seenv[0][0])[i] = seenv;
+                (&mem->waslit[0][0])[i] = waslit;
+                (&mem->lastseentyp[0][0])[i] = typ;
+            }
+        }
+        mem->next = 0;
+        *last = mem;
+        last = &mem->next;
+    }
+#ifndef SFCTOOL
+    hero_set_memory(first);
+#else
+    while ((mem = first) != 0) {
+        first = mem->next;
+        free((genericptr_t) mem);
+    }
+#endif
+}
+
+/* the counterpart of save_hero(): restgamestate() has read all this for
+   another hero */
+staticfn void
+rest_hero(NHFILE *nhfp)
+{
+    char timebuf[NHDATELEN + 1];
+    struct obj *bc_obj;
+    int i;
+#ifndef SFCTOOL
+    struct obj *otmp;
+    boolean was_perm_invent = iflags.perm_invent;
+
+    iflags.perm_invent = FALSE;
+#endif
+
+    rest_context(nhfp);
+    Sfi_you(nhfp, &u, "gamestate-you");
+    gy.youmonst.cham = u.mcham;
+    /* getlev() finds them by their ids */
+    u.ustuck = u.usteed = (struct monst *) 0;
+    Sfi_char(nhfp, timebuf, "gamestate-ubirthday", NHDATELEN);
+    timebuf[NHDATELEN] = '\0';
+    ubirthday = time_from_yyyymmddhhmmss(timebuf);
+#ifndef SFCTOOL
+    set_uasmon();
+    assign_level(&u.uz0, &u.uz);
+#endif
+    restore_killers(nhfp);
+    gi.invent = restobjchn(nhfp, FALSE);
+    bc_obj = restobjchn(nhfp, FALSE);
+#ifndef SFCTOOL
+    for (; bc_obj; bc_obj = otmp) {
+        otmp = bc_obj->nobj;
+        bc_obj->nobj = (struct obj *) 0;
+        if (bc_obj->owornmask)
+            setworn(bc_obj, bc_obj->owornmask);
+    }
+    for (otmp = gi.invent; otmp; otmp = otmp->nobj)
+        if (otmp->owornmask)
+            setworn(otmp, otmp->owornmask);
+    /* see restgamestate() */
+    otmp = uwep;
+    uwep = 0;
+    setuwep(otmp);
+    if (!uwep || uwep->otyp == PICK_AXE || uwep->otyp == GRAPPLING_HOOK)
+        gu.unweapon = TRUE;
+    gd.defer_see_monsters = TRUE;
+    gh.hero_seq = svm.moves << 3;
+#else
+    nhUse(bc_obj);
+#endif
+    for (i = 0; i < (MAXSPELL + 1); ++i)
+        Sfi_spell(nhfp, &svs.spl_book[i], "gamestate-spl_book");
+    restore_artifact_knowledge(nhfp);
+    restore_type_knowledge(nhfp);
+    restore_overview(nhfp);
+    restore_msghistory(nhfp);
+#ifndef SFCTOOL
+    iflags.perm_invent = was_perm_invent;
+#endif
+}
+
+/* the counterpart of save_heroes() */
+staticfn void
+rest_heroes(NHFILE *nhfp, int nheroes, int saved_active)
+{
+    struct hero_extra extra;
+    int i;
+
+#ifndef SFCTOOL
+    boolean is_debug = wizard, is_explore = discover;
+    struct q_score quest_status = svq.quest_status;
+
+    heroes_share_knowledge(); /* for the numbers of tiles */
+#endif
+    for (i = 0; i < nheroes; ++i) {
+#ifndef SFCTOOL
+        hero_exchange(i);
+#endif
+        rest_hero_extra(nhfp, &extra);
+        Sfi_flag(nhfp, &flags, "gamestate-flags");
+        Sfi_char(nhfp, svp.plname, "hero-plname", sizeof svp.plname);
+        Sfi_char(nhfp, svp.pl_character, "gamestate-pl_character",
+                 sizeof svp.pl_character);
+#ifndef SFCTOOL
+        /* restgamestate() has made sure that these are allowed */
+        wizard = is_debug, discover = is_explore;
+        if (i != saved_active) {
+            role_init();
+            svq.quest_status = quest_status; /* it has chosen new genders */
+        }
+#endif
+        if (!extra.is_gone) {
+            if (i != saved_active)
+                rest_hero(nhfp);
+            if (nheroes > 1)
+                rest_level_memory(nhfp);
+        }
+#ifndef SFCTOOL
+        hero_extra_put(&extra);
+#endif
+    }
+#ifndef SFCTOOL
+    hero_exchange(saved_active);
+#endif
+}
+
 #ifndef SFCTOOL
 staticfn
 #endif
 boolean
 restgamestate(NHFILE *nhfp)
 {
-    int i;
+    int i, nheroes = 1, saved_active = -1;
     struct flag newgameflags;
     struct context_info newgamecontext; /* all 0, but has some pointers */
     struct obj *bc_obj;
@@ -562,13 +788,17 @@ restgamestate(NHFILE *nhfp)
         }
     }
 #endif  /* SFCTOOL */
+    Sfi_int(nhfp, &nheroes, "gamestate-heroes");
+    Sfi_int(nhfp, &saved_active, "gamestate-active_hero");
+#ifndef SFCTOOL
+    if (nheroes != gh.nheroes || saved_active >= nheroes)
+        wrong_heroes(nheroes);
+    /* the first hero is active until now */
+    if (saved_active > 0)
+        hero_exchange(saved_active);
+#endif
     newgamecontext = svc.context; /* copy statically init'd context */
-    Sfi_context_info(nhfp, &svc.context, "gamestate-context");
-    relative_time_to_moves(&svc.context.seer_turn);
-    relative_time_to_moves(&svc.context.digging.lastdigtime);
-    svc.context.warntype.species = (ismnum(svc.context.warntype.speciesidx))
-                                  ? &mons[svc.context.warntype.speciesidx]
-                                  : (struct permonst *) 0;
+    rest_context(nhfp);
     /* context.victual.piece, .tin.tin, .spellbook.book, and .polearm.hitmon
        are pointers which get set to Null during save and will be recovered
        via corresponding o_id or m_id while objs or mons are being restored */
@@ -737,10 +967,13 @@ restgamestate(NHFILE *nhfp)
     restore_msghistory(nhfp);
     restore_gamelog(nhfp);
     restore_luadata(nhfp);
+    if (saved_active >= 0)
+        rest_heroes(nhfp, nheroes, saved_active);
 #ifndef SFCTOOL
     /* must come after all mons & objs are restored */
     relink_timers(FALSE);
     relink_light_sources(FALSE);
+    heroes_after_save();
     adj_erinys(u.ualign.abuse);
     /* inventory display is now viable */
     iflags.perm_invent = defer_perm_invent;
@@ -837,7 +1070,8 @@ dorecover(NHFILE *nhfp)
         savelev(tnhfp, 0); /* discard current level */
         close_nhfile(tnhfp);
         close_nhfile(nhfp);
-        (void) delete_savefile();
+        if (!is_hero_server)
+            (void) delete_savefile();
         u.usteed_mid = u.ustuck_mid = 0;
         program_state.restoring = 0;
         return 0;
@@ -926,8 +1160,11 @@ dorecover(NHFILE *nhfp)
         gu.uplift_needed_rev0_to_rev1 = 0;
     }
 
-    if (!wizard && !discover)
+    /* a server keeps it until there is a newer one */
+    if (!wizard && !discover && !is_hero_server)
         (void) delete_savefile();
+    if (gh.nheroes > 1)
+        heroes_restored();
     if (Is_rogue_level(&u.uz))
         assign_graphics(ROGUESET);
     reset_glyphmap(gm_levelchange);
@@ -973,12 +1210,16 @@ dorecover(NHFILE *nhfp)
     u.usteed_mid = u.ustuck_mid = 0;
     program_state.beyond_savefile_load = 1;
 
-    docrt();
-    clear_nhwindow(WIN_MESSAGE);
+    ltmp = gh.active_hero;
+    for_each_hero(rtmp) {
+        docrt();
+        clear_nhwindow(WIN_MESSAGE);
 
-    /* Success! */
-    welcome(FALSE);
-    check_special_room(FALSE);
+        /* Success! */
+        welcome(FALSE);
+        check_special_room(FALSE);
+    }
+    hero_switch(ltmp);
     return 1;
 }
 #endif /* !SFCTOOL */
@@ -1229,6 +1470,10 @@ getlev(NHFILE *nhfp, int pid, xint8 lev)
             /* steed is kept on fmon list but off the map */
             u.usteed = mtmp;
             u.usteed_mid = 0;
+        } else if (gh.nheroes > 1
+                   && program_state.restoring == REST_CURRENT_LEVEL
+                   && hero_restores_monst(mtmp)) {
+            ; /* another hero's steed */
         } else {
             if (mtmp->m_id == u.ustuck_mid) {
                 set_ustuck(mtmp); /* set_ustuck clears u.ustuck_mid */

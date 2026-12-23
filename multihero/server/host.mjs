@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { WebSocketServer } from 'ws';
+import { removeUnusedBuilds, storeBuild } from './builds.mjs';
 import { Game, PlayerError } from './game.mjs';
 import { identify } from './identity.mjs';
 import { loadRoles } from './roles.mjs';
@@ -44,6 +45,8 @@ const MAX_MESSAGE_BYTES = 16 * 1024;
 const MESSAGES_PER_SECOND = 100;
 const WRONG_PASSWORD_MS = 1000;
 const JOIN_MS = 30_000;
+const DAY_MS = 24 * 3600 * 1000;
+const BUILDS = '.engines';      // in the directory of the games
 
 const isSamePassword = (a, b) => timingSafeEqual(
     ...[a, b].map((text) => createHash('sha256').update(text).digest()));
@@ -67,15 +70,22 @@ async function serveFile(req, res) {
 //   gamesDir   where the games are kept
 //   password   needed to create a game; without one nobody can
 //   origins    origins of pages that may connect, besides the server's own
-//   graceMs    how long a game waits when all its players have gone
+//   graceMs    how long a game waits for a player who has gone
+//   minActionSeconds  the shortest time limit for an action
 //   canDebug   allow games in wizard mode, for tests
 //   engineEnv  more environment variables for the engine, for tests
 //   log        a function that takes a line
 export async function startServer({
     port = 8080, host = '127.0.0.1', engineDir, gamesDir, password = '', origins = [],
-    graceMs = 120_000, canDebug = false, engineEnv = {}, log = console.error,
+    graceMs = 120_000, minActionSeconds = 10, canDebug = false, engineEnv = {}, log = console.error,
 }) {
-    const context = { rules: await loadRoles(engineDir), engineDir, engineEnv, graceMs, log };
+    const buildsDir = path.join(gamesDir, BUILDS);
+    await fs.mkdir(buildsDir, { recursive: true });
+    const { engineId, dir: storedDir } = await storeBuild({ engineDir, buildsDir });
+    const context = {
+        rules: await loadRoles(storedDir), engineDir: storedDir, engineId, engineEnv, graceMs,
+        minActionSeconds, log,
+    };
     const players = new Map();      // player id -> game
     const games = new Set();
     const add = (game) => {
@@ -84,14 +94,34 @@ export async function startServer({
             players.set(id, game);
     };
 
-    await fs.mkdir(gamesDir, { recursive: true });
-    await Promise.all((await fs.readdir(gamesDir)).map(async (name) => {
+    const names = (await fs.readdir(gamesDir)).filter((name) => name !== BUILDS);
+    let canAllBeRead = true;
+    await Promise.all(names.map(async (name) => {
         try {
             add(await Game.load({ dir: path.join(gamesDir, name), server: context }));
         } catch (err) {
             log(`game ${name} can't be loaded: ${err.message}`);
+            canAllBeRead = false;
         }
     }));
+    if (canAllBeRead)
+        await removeUnusedBuilds({
+            buildsDir, needed: new Set([engineId, ...[...games].map((game) => game.engineId)]),
+        });
+
+    // games that were never started
+    async function removeAbandoned() {
+        for (const game of [...games].filter((g) => g.isAbandoned)) {
+            games.delete(game);
+            for (const id of game.playerIds)
+                players.delete(id);
+            await game.remove();
+        }
+    }
+    await removeAbandoned();
+    const cleaner = setInterval(() => {
+        removeAbandoned().catch((err) => log(err.stack));
+    }, DAY_MS);
 
     const server = http.createServer((req, res) => {
         serveFile(req, res).catch((err) => {
@@ -127,13 +157,17 @@ export async function startServer({
                 : 'Nobody can create games here: the server has no password for it.');
         }
         const most = context.rules.maxHeroes;
-        const { places = 1, isDebug = false } = message;
+        const { places = 1, isDebug = false, restart, actionSeconds } = message;
         if (!Number.isInteger(places) || places < 1 || places > most)
             throw new PlayerError(`A game has 1 to ${most} places.`);
         if (isDebug && !canDebug)
             throw new PlayerError('This server has no games in wizard mode.');
         const { game, tokens } = await Game.create({
             gamesDir, server: context, places, isDebug: Boolean(isDebug),
+            settings: {
+                ...(restart === undefined ? {} : { restart }),
+                ...(actionSeconds === undefined ? {} : { actionSeconds }),
+            },
         });
         add(game);
         connection.send({ type: 'created', game: game.id, tokens });
@@ -173,6 +207,8 @@ export async function startServer({
                 await game.chooseHero({ place, choice: message });
             } else if (message.type === 'start' && game) {
                 await game.startEarly({ place });
+            } else if (message.type === 'vote' && game) {
+                await game.vote({ place, on: message.on, yes: message.yes });
             } else if (message.type === 'chat' && game) {
                 game.chat({ place, text: message.text });
             } else {
@@ -225,6 +261,7 @@ export async function startServer({
         url: `http://${host.includes(':') ? `[${host}]` : host}:${server.address().port}`,
         // saves all games
         async close() {
+            clearInterval(cleaner);
             server.close();
             await Promise.all([...games].map((game) => game.close()));
             for (const ws of sockets.clients)

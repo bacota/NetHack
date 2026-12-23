@@ -12,6 +12,9 @@
  * FILE has a line for each setting, a word and a value.  First
  *      control FD
  *      debug           (wizard mode, for tests; sysconf must allow it)
+ *      restore         (go on with the saved game, which must be there and
+ *                      have as many heroes, in the same order; without this
+ *                      there must be none)
  * and then for each hero
  *      hero FD
  *      name NAME       (letters and digits)
@@ -19,6 +22,9 @@
  *                      (one per line; what's missing is left to chance)
  *      size ROWS COLS
  *      option TEXT     (as many as needed; see allowed_options[])
+ *      away            (their player isn't there: set the hero aside)
+ *      interface recorder
+ *                      (only for tests: see testseed_recorder())
  *
  * On the control channel every message is a line.  The game sends JSON:
  *      {"type":"waiting","hero":N,"at":"command" or "prompt","turn":T,
@@ -33,6 +39,12 @@
  *              hero N is out of the game, but others are still in it;
  *              the file "heroN.txt" tells how they did.  It is written for
  *              the last hero too, with whom the game ends.
+ *      {"type":"aside","hero":N,"on":true or false}
+ *              hero N has been set aside, or is back; see "away"
+ *      {"type":"save","hero":N}
+ *              hero N, who isn't the only one, would like to save the game
+ *      {"type":"saved","turn":T}
+ *              there is a new saved game; see herosrv_between_rounds()
  *      {"type":"error","text":"..."}
  *              the game can't start
  * and the host sends words:
@@ -40,9 +52,17 @@
  *                      turns are passed; but when that is so for every hero,
  *                      the game waits at the command prompt, because without
  *                      anybody to wait for they would starve in a second
- *      auto N 0        stop doing so
+ *      auto N 0        stop doing so; if hero N has been set aside, they
+ *                      return
+ *      away N          play hero N automatically and, as soon as nothing
+ *                      threatens them, set them aside: they disappear, and
+ *                      no time passes for them; but one hero always stays
  *      save            save the game and exit, as soon as possible
  * The game does the same as for "save" when the channel is closed.
+ *
+ * The saved game is the file "save/game".  It is written now and then while
+ * the game goes on, and always complete.  It is only deleted when the game
+ * is over, so after a crash the game can go on from there.
  */
 
 #include "hack.h"
@@ -65,7 +85,18 @@ struct hero_slot {
     int nkeys, nextkey;
     boolean is_auto;        /* played automatically */
     boolean was_attacked;
+    boolean is_away;        /* to be set aside */
+#ifdef NH_TESTSEED
+    boolean is_recorder;    /* see testseed_recorder() */
+#endif
+    long calm_since;        /* turn; nothing has threatened them since then */
 };
+
+/* turns between saves; shorter if somebody has changed levels */
+#define SAVE_INTERVAL 100L
+#define SAVE_INTERVAL_LEVEL 10L
+/* turns without danger until a hero is set aside */
+#define CALM_TURNS 20L
 
 ATTRNORETURN static void server_error(const char *, const char *) NORETURN;
 static int check_fd(const char *);
@@ -81,6 +112,25 @@ static void server_poll(struct hero_slot *, int);
 static boolean is_everyone_auto(void);
 static void arrow_keys(char *);
 static int hero_wait(void);
+static void aside_send(int, boolean);
+static void away_heroes(void);
+#ifdef NH_TESTSEED
+static void testseed_away(void);
+static void testseed_recorder(void);
+static void rec_message(const char *);
+static winid rec_create_nhwindow(int);
+static void rec_putstr(winid, int, const char *);
+static void rec_print_glyph(winid, coordxy, coordxy, const glyph_info *,
+                            const glyph_info *);
+static void rec_add_menu(winid, const glyph_info *, const anything *, char,
+                         char, int, int, const char *, unsigned int);
+static void rec_status_update(int, genericptr_t, int, int, int,
+                              unsigned long *);
+static int rec_nh_poskey(coordxy *, coordxy *, int *);
+static char rec_yn_function(const char *, const char *, char);
+static char *rec_getmsghistory(boolean);
+static void rec_putmsghistory(const char *, boolean);
+#endif
 
 boolean is_hero_server = FALSE;
 
@@ -90,6 +140,9 @@ static int control_fd = -1;
 static char control_buf[256];
 static int control_len = 0;
 static boolean is_debug_game = FALSE;
+static boolean is_restore_wanted = FALSE;
+static boolean is_save_due = FALSE;
+static long last_save = 0L; /* turn */
 
 /* what players may set when a game starts.  The option parser was written
    for files that can be trusted; nothing here names a file, changes how the
@@ -171,6 +224,8 @@ server_line(char *line)
         control_fd = check_fd(value);
     } else if (!strcmp(line, "debug")) {
         is_debug_game = TRUE;
+    } else if (!strcmp(line, "restore")) {
+        is_restore_wanted = TRUE;
     } else if (!strcmp(line, "hero")) {
         if (nslots == MAXHEROES)
             server_error("too many heroes", "");
@@ -200,6 +255,9 @@ server_line(char *line)
             || slot->rows < 24 || slot->rows > 200
             || slot->cols < 80 || slot->cols > 250)
             server_error("bad size", value);
+    } else if (!strcmp(line, "away")) {
+        slot->is_auto = slot->is_away = TRUE;
+        slot->calm_since = -CALM_TURNS; /* don't wait */
     } else if (!strcmp(line, "option")) {
         size_t oldlen = slot->options ? strlen(slot->options) : 0;
         char *joined = (char *) alloc((unsigned) (oldlen + strlen(value)
@@ -209,6 +267,10 @@ server_line(char *line)
         if (slot->options)
             free((genericptr_t) slot->options);
         slot->options = joined;
+#ifdef NH_TESTSEED
+    } else if (!strcmp(line, "interface") && !strcmp(value, "recorder")) {
+        slot->is_recorder = TRUE;
+#endif
     } else {
         server_error("unknown setting", line);
     }
@@ -274,6 +336,9 @@ herosrv_start(const char *fname)
     (void) signal(SIGPIPE, SIG_IGN);
     is_hero_server = TRUE;
     heroes_create(nslots);
+#ifdef NH_TESTSEED
+    testseed_recorder(); /* the first hero; see herosrv_other_heroes() */
+#endif
 }
 
 /* options and windows of the heroes after the first, for whom main() does
@@ -285,6 +350,9 @@ herosrv_other_heroes(void)
 
     for (i = 1; i < nslots; ++i) {
         hero_switch(i);
+#ifdef NH_TESTSEED
+        testseed_recorder();
+#endif
         initoptions();
         u.uhp = 1;
         herosrv_hero();
@@ -318,6 +386,18 @@ herosrv_hero(void)
     gl.locknum = 0; /* name files after the hero */
     if (is_debug_game)
         wizard = TRUE, discover = FALSE;
+}
+
+/* the saved game has been looked for */
+void
+herosrv_restored(boolean is_restored)
+{
+    /* better no game than a new one in the place of the old one */
+    if (is_restore_wanted && !is_restored)
+        server_error("the saved game can't be restored", "");
+    if (!is_restore_wanted && is_restored)
+        server_error("there already is a saved game", "");
+    last_save = svm.moves;
 }
 
 /* the active hero has died, or left the game in another way */
@@ -441,8 +521,10 @@ hero_output(void)
 void
 hero_attacked(void)
 {
-    if (is_hero_server)
+    if (is_hero_server) {
         slots[gh.active_hero].was_attacked = TRUE;
+        slots[gh.active_hero].calm_since = svm.moves;
+    }
 }
 
 static void
@@ -474,6 +556,10 @@ control_command(char *line)
     } else if (sscanf(line, "auto %d %d", &n, &on) == 2 && n >= 0
                && n < nslots) {
         slots[n].is_auto = (on != 0);
+        slots[n].is_away = FALSE;
+    } else if (sscanf(line, "away %d", &n) == 1 && n >= 0 && n < nslots) {
+        slots[n].is_auto = slots[n].is_away = TRUE;
+        slots[n].calm_since = svm.moves;
     } else {
         fprintf(stderr, "nethack --server: unknown command \"%s\"\n", line);
     }
@@ -634,6 +720,279 @@ hero_is_auto(void)
     return (slots[gh.active_hero].is_auto && !is_everyone_auto()
             && !program_state.done_hup);
 }
+
+static void
+aside_send(int i, boolean on)
+{
+    char msg[BUFSZ];
+
+    Snprintf(msg, sizeof msg, "{\"type\":\"aside\",\"hero\":%d,\"on\":%s}\n",
+             i, on ? "true" : "false");
+    control_send(msg);
+}
+
+/* heroes whose players have gone are set aside, and those whose players are
+   here again return */
+static void
+away_heroes(void)
+{
+    struct hero_slot *slot;
+    int i, was_active = gh.active_hero;
+    boolean has_changed = FALSE;
+
+    for (i = 0; i < nslots; ++i) {
+        slot = &slots[i];
+        if (!is_hero_playing(i) || is_hero_aside(i) == slot->is_away)
+            continue;
+        if (!slot->is_away) {
+            if (hero_return(i)) {
+                slot->nkeys = slot->nextkey = 0; /* typed meanwhile */
+                aside_send(i, FALSE);
+                has_changed = TRUE;
+            }
+            continue;
+        }
+        if (slot->calm_since >= 0) {
+            hero_switch(i);
+            if (is_hero_threatened())
+                slot->calm_since = svm.moves;
+        }
+        if (svm.moves - slot->calm_since >= CALM_TURNS && hero_set_aside(i)) {
+            aside_send(i, TRUE);
+            has_changed = TRUE;
+        }
+    }
+    if (is_hero_present(was_active))
+        hero_switch(was_active);
+    if (has_changed)
+        is_save_due = TRUE;
+}
+
+/* what the host wants, and what has to be done now and then; between the
+   actions of heroes and monsters */
+void
+herosrv_between_rounds(void)
+{
+    server_poll((struct hero_slot *) 0, 0);
+    if (program_state.done_hup)
+        return; /* hero_loop_top() saves the game */
+#ifdef NH_TESTSEED
+    testseed_away();
+#endif
+    if (nslots > 1)
+        away_heroes();
+    if (svm.moves - last_save
+        >= (is_save_due ? SAVE_INTERVAL_LEVEL : SAVE_INTERVAL)) {
+        last_save = svm.moves; /* if it doesn't work now, try again later */
+        is_save_due = FALSE;
+        (void) server_save();
+    }
+}
+
+/* a new saved game is complete */
+void
+herosrv_saved(void)
+{
+    char msg[BUFSZ];
+
+    Snprintf(msg, sizeof msg, "{\"type\":\"saved\",\"turn\":%ld}\n",
+             svm.moves);
+    control_send(msg);
+}
+
+/* the game is saved soon, but not in the middle of something */
+void
+herosrv_save_soon(void)
+{
+    is_save_due = TRUE;
+}
+
+/* the active hero has used the save command, but isn't alone */
+void
+herosrv_propose_save(void)
+{
+    char msg[BUFSZ];
+
+    You("suggest that everyone stop for now.");
+    Snprintf(msg, sizeof msg, "{\"type\":\"save\",\"hero\":%d}\n",
+             gh.active_hero);
+    control_send(msg);
+}
+
+/* save the game and exit at once; between actions only */
+void
+herosrv_stop(void)
+{
+    end_of_input();
+    nh_terminate(EXIT_SUCCESS);
+}
+
+#ifdef NH_TESTSEED
+/*
+ * For tests: a second kind of interface, which writes a line of text for
+ * whatever it is told and never asks for anything but commands.  It shows
+ * that heroes in one game can have different kinds of interface, and that a
+ * saved game doesn't care which.
+ */
+#define REC_HISTORY 20
+
+static struct {
+    char lines[REC_HISTORY][BUFSZ]; /* from the oldest */
+    int count, next;
+} rec_history[MAXHEROES];
+
+static void
+testseed_recorder(void)
+{
+    if (!slots[gh.active_hero].is_recorder)
+        return;
+    silent_windowprocs();
+    windowprocs.win_create_nhwindow = rec_create_nhwindow;
+    windowprocs.win_putstr = windowprocs.win_putmixed = rec_putstr;
+    windowprocs.win_raw_print = windowprocs.win_raw_print_bold = rec_message;
+    windowprocs.win_print_glyph = rec_print_glyph;
+    windowprocs.win_add_menu = rec_add_menu;
+    windowprocs.win_status_update = rec_status_update;
+    windowprocs.win_nhgetch = hero_getch;
+    windowprocs.win_nh_poskey = rec_nh_poskey;
+    windowprocs.win_yn_function = rec_yn_function;
+    windowprocs.win_getmsghistory = rec_getmsghistory;
+    windowprocs.win_putmsghistory = rec_putmsghistory;
+}
+
+static void
+rec_message(const char *text)
+{
+    char buf[BUFSZ];
+
+    /* some of these begin or end with a newline */
+    (void) strncpy(buf, text, sizeof buf - 1);
+    buf[sizeof buf - 1] = '\0';
+    (void) strNsubst(buf, "\n", "|", 0);
+    fprintf(hero_output(), "text: %s\n", buf);
+}
+
+/* the type of a window is all that matters */
+static winid
+rec_create_nhwindow(int type)
+{
+    return (winid) type;
+}
+
+static void
+rec_putstr(winid window, int attr UNUSED, const char *text)
+{
+    int i, h = gh.active_hero;
+
+    if (window == NHW_MESSAGE) {
+        if (rec_history[h].count == REC_HISTORY) {
+            for (i = 1; i < REC_HISTORY; ++i)
+                Strcpy(rec_history[h].lines[i - 1], rec_history[h].lines[i]);
+            rec_history[h].count--;
+        }
+        (void) strncpy(rec_history[h].lines[rec_history[h].count++], text,
+                       BUFSZ - 1); /* ends with '\0' as in the beginning */
+    }
+    fprintf(hero_output(), "%s: %s\n",
+            (window == NHW_MESSAGE) ? "message" : "text", text);
+}
+
+static void
+rec_print_glyph(
+    winid window UNUSED,
+    coordxy x, coordxy y,
+    const glyph_info *glyphinfo,
+    const glyph_info *bkglyphinfo UNUSED)
+{
+    fprintf(hero_output(), "map: %d %d %c\n", x, y, glyphinfo->ttychar);
+}
+
+static void
+rec_add_menu(
+    winid window UNUSED,
+    const glyph_info *glyphinfo UNUSED,
+    const anything *identifier UNUSED,
+    char sel UNUSED,
+    char grpsel UNUSED,
+    int attr UNUSED,
+    int clr UNUSED,
+    const char *text,
+    unsigned int itemflags UNUSED)
+{
+    fprintf(hero_output(), "menu: %s\n", text);
+}
+
+static void
+rec_status_update(
+    int field,
+    genericptr_t ptr,
+    int chg UNUSED, int percent UNUSED,
+    int color UNUSED,
+    unsigned long *colormasks UNUSED)
+{
+    if (field >= 0 && field != BL_CONDITION)
+        fprintf(hero_output(), "status: %d %s\n", field, (char *) ptr);
+}
+
+static int
+rec_nh_poskey(coordxy *x UNUSED, coordxy *y UNUSED, int *mod UNUSED)
+{
+    return hero_getch();
+}
+
+/* nobody reads the question */
+static char
+rec_yn_function(const char *query, const char *resp UNUSED, char def)
+{
+    fprintf(hero_output(), "question: %s\n", query);
+    return def ? def : '\033';
+}
+
+static char *
+rec_getmsghistory(boolean init)
+{
+    int h = gh.active_hero;
+
+    if (init)
+        rec_history[h].next = 0;
+    return (rec_history[h].next < rec_history[h].count)
+               ? rec_history[h].lines[rec_history[h].next++]
+               : (char *) 0;
+}
+
+static void
+rec_putmsghistory(const char *text, boolean is_restoring)
+{
+    if (text && is_restoring)
+        fprintf(hero_output(), "history: %s\n", text);
+    if (text && !is_restoring)
+        rec_putstr(NHW_MESSAGE, 0, text);
+}
+
+/* for tests: NH_TESTSAVE is the turn in which the game is saved and ends,
+   and with NH_TESTAWAY players come and go */
+static void
+testseed_away(void)
+{
+    static long save_turn = -1L;
+    static boolean has_absences = FALSE;
+    const char *value;
+    int i;
+
+    if (save_turn < 0) {
+        value = getenv("NH_TESTSAVE");
+        save_turn = value ? atol(value) : 0L;
+        has_absences = getenv("NH_TESTAWAY") != 0;
+    }
+    if (has_absences && nslots > 1 && !rn2(30)) {
+        i = rn2(nslots);
+        slots[i].is_away = !slots[i].is_away;
+        slots[i].calm_since = -CALM_TURNS;
+    }
+    if (save_turn && svm.moves >= save_turn)
+        herosrv_stop();
+}
+#endif /* NH_TESTSEED */
 
 #endif /* HERO_SERVER */
 

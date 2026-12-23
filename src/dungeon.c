@@ -204,7 +204,42 @@ save_dungeon(
         svm.mapseenchn = 0;
     }
 }
+
+/* the active hero's part of it; for a game with several heroes */
+void
+save_overview(NHFILE *nhfp)
+{
+    mapseen *mptr;
+    int i, count = 0;
+
+    for (i = 0; i < svn.n_dgns; ++i)
+        Sfo_xint16(nhfp, &svd.dungeons[i].dunlev_ureached,
+                   "hero-dunlev_ureached");
+    for (mptr = svm.mapseenchn; mptr; mptr = mptr->next)
+        ++count;
+    Sfo_int(nhfp, &count, "hero-mapseen_count");
+    for (mptr = svm.mapseenchn; mptr; mptr = mptr->next)
+        save_mapseen(nhfp, mptr);
+}
 #endif /* !SFCTOOL */
+
+/* the dungeon has been restored already */
+void
+restore_overview(NHFILE *nhfp)
+{
+    mapseen **last = &svm.mapseenchn;
+    int i, count = 0;
+
+    for (i = 0; i < svn.n_dgns; ++i)
+        Sfi_xint16(nhfp, &svd.dungeons[i].dunlev_ureached,
+                   "hero-dunlev_ureached");
+    Sfi_int(nhfp, &count, "hero-mapseen_count");
+    for (i = 0; i < count; ++i) {
+        *last = load_mapseen(nhfp);
+        last = &(*last)->next;
+    }
+    *last = (mapseen *) 0;
+}
 
 /* Restore the dungeon structures. */
 void

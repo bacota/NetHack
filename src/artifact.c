@@ -132,7 +132,26 @@ save_artifacts(NHFILE *nhfp)
         Sfo_xint16(nhfp, &artidisco[i], "artidisco");
 }
 
+/* what the active hero knows of them; for a game with several heroes */
+void
+save_artifact_knowledge(NHFILE *nhfp)
+{
+    int i;
+
+    for (i = 0; i < NROFARTIFACTS; ++i)
+        Sfo_xint16(nhfp, &artidisco[i], "hero-artidisco");
+}
+
 #endif /* SFCTOOL */
+
+void
+restore_artifact_knowledge(NHFILE *nhfp)
+{
+    int i;
+
+    for (i = 0; i < NROFARTIFACTS; ++i)
+        Sfi_xint16(nhfp, &artidisco[i], "hero-artidisco");
+}
 
 void
 restore_artifacts(NHFILE *nhfp)

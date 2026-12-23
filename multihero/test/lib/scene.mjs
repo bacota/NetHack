@@ -13,7 +13,7 @@ const HEROES = [
     { name: 'Bob', role: 'Archeologist', race: 'human', gender: 'male', align: 'neutral' },
     { name: 'Carol', role: 'Samurai', race: 'human', gender: 'female', align: 'lawful' },
 ];
-const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!splash_screen,!safe_wait';
+const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!safe_wait';
 // what the players answer when the scene doesn't say anything else
 const ANSWERS = [
     [/--More--|\(end\)|\(\d+ of \d+\)/, '\n'],
@@ -28,8 +28,12 @@ const KEYS = { '-1,-1': 'y', '0,-1': 'k', '1,-1': 'u', '-1,0': 'h', '1,0': 'l', 
 export class Scene {
     dir;
     left = {};              // how heroes have left, by number
+    aside = {};             // by number: true if they are set aside
+    saved = null;           // the turn of the last save
     result = null;          // how the engine ended
     #engine;
+    #seed;
+    #heroes;
     #terminals;
     #heard;                 // for each hero, all text without escape codes
     #waiting = null;        // the last message of this type
@@ -42,32 +46,63 @@ export class Scene {
             rows: 24, cols: 80, scrollback: 0, convertEol: true, allowProposedApi: true,
         }));
         scene.#heard = Array(heroes).fill('');
-        scene.#engine = await Engine.start({
-            dir: scene.dir,
+        scene.#seed = seed;
+        scene.#heroes = HEROES.slice(0, heroes).map((hero, i) =>
+            ({ ...hero, options: OPTIONS, rows: 24, cols: 80, ...choices[i] }));
+        await scene.#run({ isRestored: false });
+        await scene.#answer([]);
+        return scene;
+    }
+
+    async #run({ isRestored, away = [] }) {
+        const engine = await Engine.start({
+            dir: this.dir,
             isDebug: true,
-            env: { NH_TESTSEED: String(seed), TZ: 'UTC', ...(process.env.ASAN_OPTIONS ? { ASAN_OPTIONS: process.env.ASAN_OPTIONS } : {}) },
-            heroes: HEROES.slice(0, heroes).map((hero, i) =>
-                ({ ...hero, options: OPTIONS, rows: 24, cols: 80, ...choices[i] })),
+            isRestored,
+            env: { NH_TESTSEED: String(this.#seed), TZ: 'UTC', ...(process.env.ASAN_OPTIONS ? { ASAN_OPTIONS: process.env.ASAN_OPTIONS } : {}) },
+            heroes: this.#heroes.map((hero, i) => ({ ...hero, isAway: away.includes(i) })),
             handlers: {
-                output(hero, data) {
-                    scene.#terminals[hero].write(data);
-                    scene.#heard[hero] += data;
+                output: (hero, data) => {
+                    this.#terminals[hero].write(data);
+                    this.#heard[hero] += data;
                 },
-                control(message) {
+                control: (message) => {
                     if (message.type === 'waiting')
-                        scene.#waiting = message;
+                        this.#waiting = message;
                     else if (message.type === 'left')
-                        scene.left[message.hero] = message.how;
-                    scene.#wakeUp();
+                        this.left[message.hero] = message.how;
+                    else if (message.type === 'aside')
+                        this.aside[message.hero] = message.on;
+                    else if (message.type === 'saved')
+                        this.saved = message.turn;
+                    this.#wakeUp();
                 },
             },
         });
-        scene.#engine.exited.then((result) => {
-            scene.result = result;
-            scene.#wakeUp();
+        this.#engine = engine;
+        engine.exited.then((result) => {
+            this.result = result;
+            this.#wakeUp();
         });
-        await scene.#answer([]);
-        return scene;
+    }
+
+    // save the game, end the engine, and go on with a new one; away: numbers
+    // of heroes whose players don't come back at once; choices: as for
+    // start(), what is different from now on
+    async restart({ away = [], choices = [] } = {}) {
+        this.#heroes = this.#heroes.map((hero, i) => ({ ...hero, ...choices[i] }));
+        this.#engine.save();
+        const { code } = await this.#engine.exited;
+        if (code !== 0)
+            throw new Error(`the engine ended with ${code} instead of saving`);
+        for (const terminal of this.#terminals)
+            terminal.reset();
+        this.forget();
+        this.result = null;
+        this.#waiting = null;
+        this.aside = {};
+        await this.#run({ isRestored: true, away });
+        await this.#answer([]);
     }
 
     // wait until the engine needs a key or has ended
@@ -136,6 +171,19 @@ export class Scene {
         return line[1];
     }
 
+    // play a hero automatically
+    setAutomatic(hero, on) {
+        this.#engine.setAutomatic(hero, on);
+    }
+
+    // the hero's player leaves, or is back
+    setAway(hero, on) {
+        if (on)
+            this.#engine.setAway(hero);
+        else
+            this.#engine.setAutomatic(hero, false);
+    }
+
     // where a hero sees themselves
     async position(hero) {
         while (this.#current.hero !== hero)
@@ -170,6 +218,11 @@ export class Scene {
     heard(hero) {
         // eslint-disable-next-line no-control-regex
         return this.#heard[hero].replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|[\x00-\x08\x0e-\x1f]/g, ' ');
+    }
+
+    // what has been sent to a hero, as it is
+    sent(hero) {
+        return this.#heard[hero];
     }
 
     forget() {

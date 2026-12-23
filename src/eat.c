@@ -5,11 +5,9 @@
 
 #include "hack.h"
 
-staticfn int eatmdone(void);
 staticfn int eatfood(void);
 staticfn struct obj *costly_tin(int);
 staticfn int opentin(void);
-staticfn int unfaint(void);
 
 staticfn const char *food_xname(struct obj *, boolean);
 staticfn void choke(struct obj *);
@@ -165,7 +163,7 @@ static const struct {
 #define TTSZ SIZE(tintxts)
 
 /* called after mimicking is over */
-staticfn int
+int
 eatmdone(void)
 {
     /* release `eatmbuf' */
@@ -3348,7 +3346,7 @@ lesshungry(int num)
     newuhs(FALSE);
 }
 
-staticfn int
+int
 unfaint(void)
 {
     (void) Hear_again();

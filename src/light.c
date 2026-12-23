@@ -1027,6 +1027,26 @@ level_lights_take(void)
     return taken;
 }
 
+/* hero i is set aside: the same for what they carry */
+light_source *
+hero_lights_take(int i)
+{
+    light_source *taken = 0, **last = &taken, **prev = &gl.light_base, *curr;
+
+    while ((curr = *prev) != 0) {
+        if (curr->type == LS_OBJECT && curr->id.a_obj
+            && hero_carrying(curr->id.a_obj) == i) {
+            *prev = curr->next;
+            curr->next = 0;
+            *last = curr;
+            last = &curr->next;
+        } else {
+            prev = &curr->next;
+        }
+    }
+    return taken;
+}
+
 /* and put them back */
 void
 level_lights_put(light_source *taken)

@@ -835,6 +835,7 @@ keepdogs(
             mtmp->mcanmove = 1;
         }
         if (is_follower(mtmp)
+            && u.ux /* 0: they aren't on the map, see hero_set_aside() */
             && ((monnear(mtmp, u.ux, u.uy) && levl_follower(mtmp))
              /* the wiz will level t-port from anywhere to chase
                 the amulet; if you don't have it, will chase you
@@ -963,6 +964,65 @@ migrate_to_level(
         vision_recalc(0);
 }
 
+/* The active hero, number i, is set aside: their steed and leashed pets go
+   with them.  Meanwhile they are migrating to no level at all. */
+void
+companions_leave(int i)
+{
+    struct monst *mtmp, *mnext;
+    struct obj *otmp;
+
+    for (mtmp = fmon; mtmp; mtmp = mnext) {
+        mnext = mtmp->nmon;
+        if (DEADMONSTER(mtmp))
+            continue;
+        if (mtmp != u.usteed) {
+            for (otmp = gi.invent; otmp; otmp = otmp->nobj)
+                if (otmp->otyp == LEASH
+                    && (unsigned) otmp->leashmon == mtmp->m_id)
+                    break;
+            if (!mtmp->mleashed || !otmp)
+                continue;
+        }
+        (void) mon_leave(mtmp);
+        mtmp->mstate &= ~TERRAIN_FALLOUT_MASK;
+        relmon(mtmp, &gm.migrating_mons);
+        mtmp->mstate |= MON_MIGRATING;
+        mtmp->mlstmv = svm.moves;
+        mon_track_clear(mtmp);
+        mtmp->mtrack[1].x = i;
+        mtmp->mux = mtmp->muy = 0;
+        mtmp->mx = mtmp->my = 0;
+    }
+}
+
+/* and come back; no time has passed for them */
+void
+companions_return(int i)
+{
+    struct monst *mtmp, **mprev;
+
+    for (mprev = &gm.migrating_mons; (mtmp = *mprev) != 0;) {
+        if (mtmp->muy || mtmp->mtrack[1].x != i) {
+            mprev = &mtmp->nmon;
+            continue;
+        }
+        *mprev = mtmp->nmon;
+        mtmp->nmon = fmon;
+        fmon = mtmp;
+        mtmp->mstate &= ~MON_MIGRATING;
+        if (has_edog(mtmp)) {
+            EDOG(mtmp)->hungrytime += svm.moves - mtmp->mlstmv;
+            EDOG(mtmp)->droptime += svm.moves - mtmp->mlstmv;
+        }
+        mtmp->mlstmv = svm.moves;
+        mon_track_clear(mtmp);
+        mtmp->mux = u.ux, mtmp->muy = u.uy;
+        mnexto(mtmp, RLOC_NOMSG); /* a steed only gets the hero's place */
+        restore_cham(mtmp);
+    }
+}
+
 /* when entering the endgame, levels from the dungeon and its branches are
    discarded because they can't be reached again; do the same for monsters
    and objects scheduled to migrate to those levels */
@@ -979,7 +1039,8 @@ discard_migrations(void)
         /* the Wizard is kept regardless of location so that he is
            ready to be brought back; nothing should be scheduled to
            migrate to the endgame but if we find such, we'll keep it */
-        if (mtmp->iswiz || In_endgame(&dest)) {
+        if (mtmp->iswiz || In_endgame(&dest)
+            || !dest.dlevel /* with a hero, see companions_leave() */) {
             mprev = &mtmp->nmon; /* keep mtmp on migrating_mons */
         } else {
             *mprev = mtmp->nmon; /* remove mtmp from migrating_mons */

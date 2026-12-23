@@ -22,13 +22,7 @@ static NEARDATA const long takeoff_order[] = {
 
 staticfn void on_msg(struct obj *);
 staticfn void toggle_stealth(struct obj *, long, boolean);
-staticfn int Armor_on(void);
 /* int Boots_on(void); -- moved to extern.h */
-staticfn int Cloak_on(void);
-staticfn int Helmet_on(void);
-staticfn int Gloves_on(void);
-staticfn int Shield_on(void);
-staticfn int Shirt_on(void);
 staticfn void dragon_armor_handling(struct obj *, boolean, boolean);
 staticfn void Amulet_on(struct obj *) NONNULLARG1;
 staticfn void learnring(struct obj *, boolean);
@@ -322,7 +316,7 @@ Boots_off(void)
     return 0;
 }
 
-staticfn int
+int
 Cloak_on(void)
 {
     long oldprop =
@@ -430,7 +424,7 @@ Cloak_off(void)
     return 0;
 }
 
-staticfn int
+int
 Helmet_on(void)
 {
     switch (uarmh->otyp) {
@@ -572,7 +566,7 @@ hard_helmet(struct obj *obj)
     return (is_metallic(obj) || is_crackable(obj)) ? TRUE : FALSE;
 }
 
-staticfn int
+int
 Gloves_on(void)
 {
     long oldprop =
@@ -701,7 +695,7 @@ Gloves_off(void)
     return 0;
 }
 
-staticfn int
+int
 Shield_on(void)
 {
     /* no shield currently requires special handling when put on, but we
@@ -755,7 +749,7 @@ Shield_off(void)
     return 0;
 }
 
-staticfn int
+int
 Shirt_on(void)
 {
     /* no shirt currently requires special handling when put on, but we
@@ -883,7 +877,7 @@ dragon_armor_handling(
     }
 }
 
-staticfn int
+int
 Armor_on(void)
 {
     if (!uarm) /* no known instances of !uarm here but play it safe */

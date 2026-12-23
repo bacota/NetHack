@@ -10,6 +10,7 @@ export class Client {
     static #open = new Set();
 
     messages = [];
+    latest = {};            // the last message of each type
     received = [];          // every byte of the terminal, for secrecy tests
     closed;
     #ws;
@@ -36,7 +37,9 @@ export class Client {
                 this.received.push(data);
                 this.#term.write(data, () => this.#check());
             } else {
-                this.messages.push(JSON.parse(data));
+                const message = JSON.parse(data);
+                this.messages.push(message);
+                this.latest[message.type] = message;
                 this.#check();
             }
         });

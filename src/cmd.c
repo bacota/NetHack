@@ -3991,7 +3991,10 @@ getdir(const char *s)
         } else {
             cmdq_clear(CQ_CANNED);
             dirsym = '\0';
-            impossible("getdir: command queue had no dir?");
+            /* repeating a 'fire' command that had a count gets here with
+               the count; then there is no direction */
+            if (cmdq->typ != CMDQ_INT)
+                impossible("getdir: command queue had no dir?");
         }
         free(cmdq);
         goto got_dirsym;

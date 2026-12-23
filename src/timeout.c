@@ -2842,6 +2842,34 @@ level_timers_take(void)
     return taken;
 }
 
+/* hero i is set aside: the same for those about what they carry */
+timer_element *
+hero_timers_take(int i)
+{
+    timer_element *taken = 0, **last = &taken, **prev = &gt.timer_base, *curr;
+
+    while ((curr = *prev) != 0) {
+        if (curr->kind == TIMER_OBJECT
+            && hero_carrying(curr->arg.a_obj) == i) {
+            *prev = curr->next;
+            curr->next = 0;
+            *last = curr;
+            last = &curr->next;
+        } else {
+            prev = &curr->next;
+        }
+    }
+    return taken;
+}
+
+/* time has passed without them */
+void
+timers_postpone(timer_element *timers, long turns)
+{
+    for (; timers; timers = timers->next)
+        timers->timeout += turns;
+}
+
 /* and put them back in order; of those that expire in the same turn, the
    younger one is first, as in insert_timer() */
 void

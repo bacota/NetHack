@@ -48,7 +48,7 @@ function run({ command, env, cwd, timeout, startedFile }) {
     });
 }
 
-export async function fuzzTrace({ build, seed, turns, env = {}, timeout = 120000 }) {
+export async function fuzzTrace({ build, seed, turns, env = {}, timeout = 60_000 + 10 * turns }) {
     const dir = await makePlayground(build);
     try {
         const trace = path.join(dir, 'trace');

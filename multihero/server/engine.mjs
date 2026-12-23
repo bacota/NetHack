@@ -15,15 +15,20 @@ export function optionLines(text) {
     return text.split(/[\n,]/).map((o) => o.trim()).filter(Boolean);
 }
 
-function startFile({ heroes, isDebug }) {
+// isAway: the hero's player isn't there; isRecorder: only for tests
+function startFile({ heroes, isDebug, isRestored }) {
     const lines = ['control 3'];
     if (isDebug)
         lines.push('debug');
+    if (isRestored)
+        lines.push('restore');
     heroes.forEach((hero, i) => {
         lines.push(`hero ${FIRST_HERO_FD + i}`, `name ${hero.name}`, `role ${hero.role}`,
                    `race ${hero.race}`, `gender ${hero.gender}`, `align ${hero.align}`,
                    `size ${hero.rows} ${hero.cols}`,
-                   ...optionLines(hero.options).map((o) => `option ${o}`));
+                   ...optionLines(hero.options).map((o) => `option ${o}`),
+                   ...(hero.isAway ? ['away'] : []),
+                   ...(hero.isRecorder ? ['interface recorder'] : []));
     });
     return `${lines.join('\n')}\n`;
 }
@@ -37,9 +42,9 @@ export class Engine {
     exited;         // resolves to { code, signal, log }
 
     // handlers: output(hero, data), control(message)
-    static async start({ dir, heroes, isDebug, env, handlers }) {
+    static async start({ dir, heroes, isDebug, isRestored, env, handlers }) {
         const file = path.join(dir, 'start');
-        await fs.writeFile(file, startFile({ heroes, isDebug }));
+        await fs.writeFile(file, startFile({ heroes, isDebug, isRestored }));
         return new Engine({ dir, file, heroCount: heroes.length, env, handlers });
     }
 
@@ -92,6 +97,13 @@ export class Engine {
 
     setAutomatic(hero, on) {
         this.#command(`auto ${hero} ${on ? 1 : 0}`);
+    }
+
+    // the hero's player has gone: play the hero automatically, and take them
+    // off the map as soon as nothing threatens them; setAutomatic(hero, false)
+    // ends this
+    setAway(hero) {
+        this.#command(`away ${hero}`);
     }
 
     // save the game and exit

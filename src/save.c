@@ -29,6 +29,15 @@ staticfn void savemonchn(NHFILE *, struct monst *) NO_NNARGS;
 staticfn void savetrapchn(NHFILE *, struct trap *) NO_NNARGS;
 staticfn void save_gamelog(NHFILE *);
 staticfn void savegamestate(NHFILE *);
+staticfn void save_context(NHFILE *);
+staticfn void save_text(NHFILE *, const char *);
+staticfn void save_hero_extra(NHFILE *, const struct hero_extra *);
+staticfn void save_level_memory(NHFILE *);
+staticfn void save_hero(NHFILE *);
+staticfn void save_heroes(NHFILE *);
+#ifdef HERO_SERVER
+staticfn void copy_levelfile(NHFILE *, xint8);
+#endif
 staticfn void savelev_core(NHFILE *, xint8);
 staticfn void save_msghistory(NHFILE *);
 staticfn void save_adjust_levelflags(long);
@@ -42,10 +51,12 @@ staticfn void save_adjust_levelflags(long);
 int
 dosave(void)
 {
-    if (gh.nheroes > 1) {
-        pline("Games with several heroes can't be saved yet.");
+#ifdef HERO_SERVER
+    if (gh.nheroes > 1) { /* the others have to agree */
+        herosrv_propose_save();
         return ECMD_OK;
     }
+#endif
     clear_nhwindow(WIN_MESSAGE);
     if (y_n("Really save?") == 'n') {
         clear_nhwindow(WIN_MESSAGE);
@@ -64,7 +75,8 @@ dosave(void)
                 (*soundprocs.sound_exit_nhsound)("dosave");
 
             /* make sure they see the Saving message */
-            display_nhwindow(WIN_MESSAGE, TRUE);
+            if (!is_hero_server) /* there the client shows what happens */
+                display_nhwindow(WIN_MESSAGE, TRUE);
             exit_nhwindows("Be seeing you...");
             nh_terminate(EXIT_SUCCESS);
         } else
@@ -83,8 +95,10 @@ dosave0(void)
     NHFILE *nhfp, *onhfp;
     int res = 0;
 
-    if (gh.nheroes > 1)
-        return 0; /* not possible yet */
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        return server_stop_save();
+#endif
     program_state.saving++; /* inhibit status and perm_invent updates */
     notice_mon_off();
     /* we may get here via hangup signal, in which case we want to fix up
@@ -281,11 +295,11 @@ savegamestate(NHFILE *nhfp)
     Sfo_ulong(nhfp, &uid, "gamestate-uid");
     Sfo_char(nhfp, &svn.nhuuid[0], "nhuuid", sizeof svn.nhuuid);
     Sfo_long(nhfp, &svm.moves, "gamestate-moves");
-    moves_to_relative_time(&svc.context.seer_turn);
-    moves_to_relative_time(&svc.context.digging.lastdigtime);
-    Sfo_context_info(nhfp, &svc.context, "gamestate-context");
-    relative_time_to_moves(&svc.context.seer_turn);
-    relative_time_to_moves(&svc.context.digging.lastdigtime);
+    /* -1: there is nothing special about heroes, see save_heroes() */
+    i = (gh.nheroes > 1 || is_hero_server) ? gh.active_hero : -1;
+    Sfo_int(nhfp, &gh.nheroes, "gamestate-heroes");
+    Sfo_int(nhfp, &i, "gamestate-active_hero");
+    save_context(nhfp);
 
     Sfo_flag(nhfp, &flags, "gamestate-flags");
     urealtime.finish_time = getnow();
@@ -361,11 +375,286 @@ savegamestate(NHFILE *nhfp)
     save_msghistory(nhfp);
     save_gamelog(nhfp);
     save_luadata(nhfp);
+    if (gh.nheroes > 1 || is_hero_server)
+        save_heroes(nhfp);
     if (nhfp->structlevel)
         bflush(nhfp->fd);
     program_state.saving--;
     return;
 }
+
+staticfn void
+save_context(NHFILE *nhfp)
+{
+    struct context_info current = svc.context;
+
+    if (program_state.in_checkpoint) {
+        /* a command that takes several turns ends here */
+        svc.context.mv = svc.context.travel = svc.context.travel1 = FALSE;
+        svc.context.run = 0;
+        /* savelev() and saveobjchn() only do this when they also free what
+           they write; the pointers would be of no use */
+        if (svc.context.victual.piece)
+            svc.context.victual.o_id = svc.context.victual.piece->o_id;
+        if (svc.context.tin.tin)
+            svc.context.tin.o_id = svc.context.tin.tin->o_id;
+        if (svc.context.spbook.book)
+            svc.context.spbook.o_id = svc.context.spbook.book->o_id;
+        if (svc.context.polearm.hitmon)
+            svc.context.polearm.m_id = svc.context.polearm.hitmon->m_id;
+        svc.context.victual.piece = (struct obj *) 0;
+        svc.context.tin.tin = (struct obj *) 0;
+        svc.context.spbook.book = (struct obj *) 0;
+        svc.context.polearm.hitmon = (struct monst *) 0;
+    }
+    moves_to_relative_time(&svc.context.seer_turn);
+    moves_to_relative_time(&svc.context.digging.lastdigtime);
+    Sfo_context_info(nhfp, &svc.context, "gamestate-context");
+    relative_time_to_moves(&svc.context.seer_turn);
+    relative_time_to_moves(&svc.context.digging.lastdigtime);
+    if (program_state.in_checkpoint)
+        svc.context = current;
+}
+
+staticfn void
+save_text(NHFILE *nhfp, const char *text)
+{
+    int len = (int) strlen(text);
+
+    Sfo_int(nhfp, &len, "hero-text_length");
+    if (len)
+        Sfo_char(nhfp, (char *) text, "hero-text", len);
+}
+
+/* the order is that of rest_hero_extra() */
+staticfn void
+save_hero_extra(NHFILE *nhfp, const struct hero_extra *extra)
+{
+    struct hero_extra copy = *extra; /* Sfo_xxx() want no const */
+
+    Sfo_boolean(nhfp, &copy.is_gone, "hero-is_gone");
+    Sfo_boolean(nhfp, &copy.is_aside, "hero-is_aside");
+    Sfo_long(nhfp, &copy.aside_since, "hero-aside_since");
+    Sfo_coordxy(nhfp, &copy.aside_x, "hero-aside_x");
+    Sfo_coordxy(nhfp, &copy.aside_y, "hero-aside_y");
+    Sfo_unsigned(nhfp, &copy.m_id, "hero-m_id");
+    Sfo_unsigned(nhfp, &copy.ball_id, "hero-ball_id");
+    Sfo_unsigned(nhfp, &copy.chain_id, "hero-chain_id");
+    Sfo_int(nhfp, &copy.helpless, "hero-helpless");
+    Sfo_int(nhfp, &copy.afternmv, "hero-afternmv");
+    save_text(nhfp, copy.reason);
+    save_text(nhfp, copy.nomovemsg);
+    Sfo_aligntyp(nhfp, &copy.p_aligntyp, "hero-p_aligntyp");
+    Sfo_int(nhfp, &copy.p_trouble, "hero-p_trouble");
+    Sfo_int(nhfp, &copy.p_type, "hero-p_type");
+    Sfo_unsigned(nhfp, &copy.stealoid, "hero-stealoid");
+    Sfo_unsigned(nhfp, &copy.stealmid, "hero-stealmid");
+    Sfo_short(nhfp, &copy.corpsenm_digested, "hero-corpsenm_digested");
+}
+
+/* what the active hero remembers of all levels.  Most of it is the same as
+   on the square before, so write it with counts. */
+staticfn void
+save_level_memory(NHFILE *nhfp)
+{
+    struct level_memory *mem;
+    int i, run, count = 0;
+    const int cells = COLNO * ROWNO;
+
+    for (mem = hero_memory(); mem; mem = mem->next)
+        ++count;
+    Sfo_int(nhfp, &count, "memory-count");
+    for (mem = hero_memory(); mem; mem = mem->next) {
+        int *glyph = &mem->glyph[0][0];
+        uchar *seenv = &mem->seenv[0][0], *waslit = &mem->waslit[0][0];
+        schar *typ = &mem->lastseentyp[0][0];
+
+        Sfo_int(nhfp, &mem->ledger, "memory-ledger");
+        for (i = 0; i < cells; i += run) {
+            for (run = 1; i + run < cells; ++run)
+                if (glyph[i + run] != glyph[i] || seenv[i + run] != seenv[i]
+                    || waslit[i + run] != waslit[i]
+                    || typ[i + run] != typ[i])
+                    break;
+            Sfo_int(nhfp, &run, "memory-run");
+            Sfo_int(nhfp, &glyph[i], "memory-glyph");
+            Sfo_uchar(nhfp, &seenv[i], "memory-seenv");
+            Sfo_uchar(nhfp, &waslit[i], "memory-waslit");
+            Sfo_schar(nhfp, &typ[i], "memory-lastseentyp");
+        }
+    }
+}
+
+/* the variables of the active hero that savegamestate() has written for
+   another one */
+staticfn void
+save_hero(NHFILE *nhfp)
+{
+    int i;
+
+    save_context(nhfp);
+    u.ustuck_mid = u.ustuck ? u.ustuck->m_id : 0;
+    u.usteed_mid = u.usteed ? u.usteed->m_id : 0;
+    Sfo_you(nhfp, &u, "gamestate-you");
+    u.ustuck_mid = u.usteed_mid = 0;
+    Sfo_char(nhfp, yyyymmddhhmmss(ubirthday), "gamestate-ubirthday",
+             NHDATELEN);
+    save_killers(nhfp);
+    saveobjchn(nhfp, &gi.invent);
+    /* not on the map: the hero is swallowed or set aside */
+    gl.looseball = (uball && uball->where == OBJ_FREE) ? uball : 0;
+    gl.loosechain = (uchain && uchain->where == OBJ_FREE) ? uchain : 0;
+    save_bc(nhfp);
+    gl.looseball = gl.loosechain = 0;
+    for (i = 0; i < (MAXSPELL + 1); ++i)
+        Sfo_spell(nhfp, &svs.spl_book[i], "gamestate-spl_book");
+    save_artifact_knowledge(nhfp);
+    save_type_knowledge(nhfp);
+    save_overview(nhfp);
+    save_msghistory(nhfp);
+}
+
+/* in a game with several heroes, or that of a server: the heroes other than
+   the active one, and what is only needed for such a game; nothing is
+   freed */
+staticfn void
+save_heroes(NHFILE *nhfp)
+{
+    struct hero_extra extra;
+    int i, was_active = gh.active_hero;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        hero_exchange(i);
+        hero_extra_get(&extra);
+        save_hero_extra(nhfp, &extra);
+        Sfo_flag(nhfp, &flags, "gamestate-flags");
+        Sfo_char(nhfp, svp.plname, "hero-plname", sizeof svp.plname);
+        Sfo_char(nhfp, svp.pl_character, "gamestate-pl_character",
+                 sizeof svp.pl_character);
+        if (extra.is_gone)
+            continue;
+        if (i != was_active)
+            save_hero(nhfp);
+        if (gh.nheroes > 1)
+            save_level_memory(nhfp);
+    }
+    hero_exchange(was_active);
+}
+
+#ifdef HERO_SERVER
+
+/* a level that nobody is on: its file contains what a saved game does */
+staticfn void
+copy_levelfile(NHFILE *nhfp, xint8 lev)
+{
+    static char buf[8 * BUFSIZ];
+    char whynot[BUFSZ];
+    NHFILE *lnhfp = open_levelfile(lev, whynot);
+    ssize_t n;
+
+    if (!lnhfp)
+        panic("copy_levelfile: %s", whynot);
+    bflush(nhfp->fd);
+    while ((n = read(lnhfp->fd, buf, sizeof buf)) > 0)
+        if (write(nhfp->fd, buf, (size_t) n) != n)
+            panic("can't write level %d to the saved game", lev);
+    if (n < 0)
+        panic("can't read level %d", lev);
+    close_nhfile(lnhfp);
+}
+
+/* Write a complete saved game and go on.  It takes the place of the one
+   before only when it is finished, so there always is a good one.  Between
+   actions only. */
+boolean
+server_save(void)
+{
+    static const char suffix[] = ".new";
+    char fname[SAVESIZE], tmpname[SAVESIZE + sizeof suffix];
+    schar uluck[MAXHEROES];
+    int i, n, current = ledger_no(&u.uz), was_active = gh.active_hero,
+        ledgers[MAXHEROES];
+    xint8 lev;
+    NHFILE *nhfp;
+    boolean ok;
+
+    if (!program_state.something_worth_saving || In_tutorial(&u.uz))
+        return FALSE;
+    set_savefile_name(TRUE);
+    Strcpy(fname, fqname(gs.SAVEF, SAVEPREFIX, 0));
+    Sprintf(tmpname, "%s%s", fname, suffix);
+    Strcat(gs.SAVEF, suffix);
+    nhfp = create_savefile();
+    set_savefile_name(TRUE);
+    if (!nhfp)
+        return FALSE;
+
+    program_state.saving++;
+    program_state.in_checkpoint++; /* nothing is freed */
+    n = occupied_levels(ledgers);
+    heroes_before_save();
+    /* undo what the date does, as dosave0() does; it isn't lasting */
+    for (i = 0; i < gh.nheroes; ++i) {
+        struct you *you = &HERO(i, struct you, u);
+
+        uluck[i] = you->uluck;
+        if (flags.moonphase == FULL_MOON && you->uluck > LUCKMIN)
+            you->uluck--;
+        if (flags.friday13 && you->uluck < LUCKMAX)
+            you->uluck++;
+    }
+
+    nhfp->mode = WRITING;
+    store_version(nhfp);
+    store_plname_in_file(nhfp);
+    gl.looseball = BALL_IN_MON ? uball : 0;
+    gl.loosechain = CHAIN_IN_MON ? uchain : 0;
+    savelev(nhfp, (xint8) current);
+    savegamestate(nhfp);
+    for (lev = 1; lev <= maxledgerno(); ++lev) {
+        if (lev == current)
+            continue;
+        for (i = 0; i < n; ++i)
+            if (ledgers[i] == lev)
+                break;
+        if (i == n && !(svl.level_info[lev].flags & LFILE_EXISTS))
+            continue;
+        Sfo_xint8(nhfp, &lev, "gamestate-level_number");
+        if (i == n) {
+            copy_levelfile(nhfp, lev);
+        } else {
+            (void) level_activate(lev);
+            savelev(nhfp, lev);
+        }
+    }
+    hero_switch(was_active);
+    bflush(nhfp->fd);
+    ok = (fsync(nhfp->fd) == 0);
+    close_nhfile(nhfp);
+    ok = ok && (rename(tmpname, fname) == 0);
+
+    for (i = 0; i < gh.nheroes; ++i)
+        HERO(i, struct you, u).uluck = uluck[i];
+    heroes_after_save();
+    program_state.in_checkpoint--;
+    program_state.saving--;
+    if (ok)
+        herosrv_saved();
+    return ok;
+}
+
+/* the same at the end; returns 1 if it has worked, as dosave0() does */
+int
+server_stop_save(void)
+{
+    /* something is wrong with the game, but the last save is still good */
+    if (program_state.panicking || !server_save())
+        return 0;
+    program_state.something_worth_saving = 0;
+    clearlocks();
+    return 1;
+}
+#endif /* HERO_SERVER */
 
 /* potentially called from goto_level(do.c) as well as savestateinlock() */
 boolean
@@ -851,7 +1140,9 @@ saveobjchn(NHFILE *nhfp, struct obj **obj_p)
                                      * until after the monster is saved */
             /* clear 'uball' and 'uchain' pointers if resetting their mask;
                could also do same for other worn items but don't need to */
-            if ((otmp->owornmask & (W_BALL | W_CHAIN)) != 0)
+            if ((otmp->owornmask & (W_BALL | W_CHAIN)) != 0
+                /* it may be another hero's */
+                && (gh.nheroes == 1 || otmp == uball || otmp == uchain))
                 setworn((struct obj *) 0,
                         otmp->owornmask & (W_BALL | W_CHAIN));
             otmp->owornmask = 0L;   /* no longer care */

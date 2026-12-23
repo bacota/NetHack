@@ -405,7 +405,63 @@ savenames(NHFILE *nhfp)
             }
         }
 }
+
+/* what the active hero knows about types of objects; for a game with several
+   heroes, where savenames() is only called for one of them */
+void
+save_type_knowledge(NHFILE *nhfp)
+{
+    struct objclass *ocl;
+    boolean known;
+    unsigned len;
+    int i;
+
+    for (i = 0; i < NUM_OBJECTS; ++i) {
+        ocl = &objects[i];
+        Sfo_short(nhfp, &svd.disco[i], "hero-disco");
+        known = ocl->oc_name_known;
+        Sfo_boolean(nhfp, &known, "hero-name_known");
+        known = ocl->oc_encountered;
+        Sfo_boolean(nhfp, &known, "hero-encountered");
+        Sfo_ulong(nhfp, &ocl->oc_sell_minseen, "hero-sell_minseen");
+        Sfo_ulong(nhfp, &ocl->oc_sell_maxseen, "hero-sell_maxseen");
+        Sfo_ulong(nhfp, &ocl->oc_buy_minseen, "hero-buy_minseen");
+        Sfo_ulong(nhfp, &ocl->oc_buy_maxseen, "hero-buy_maxseen");
+        len = ocl->oc_uname ? Strlen(ocl->oc_uname) + 1 : 0;
+        Sfo_unsigned(nhfp, &len, "hero-uname_length");
+        if (len)
+            Sfo_char(nhfp, ocl->oc_uname, "hero-uname", (int) len);
+    }
+}
 #endif /* !SFCTOOL */
+
+void
+restore_type_knowledge(NHFILE *nhfp)
+{
+    struct objclass *ocl;
+    boolean known = FALSE;
+    unsigned len = 0;
+    int i;
+
+    for (i = 0; i < NUM_OBJECTS; ++i) {
+        ocl = &objects[i];
+        Sfi_short(nhfp, &svd.disco[i], "hero-disco");
+        Sfi_boolean(nhfp, &known, "hero-name_known");
+        ocl->oc_name_known = known;
+        Sfi_boolean(nhfp, &known, "hero-encountered");
+        ocl->oc_encountered = known;
+        Sfi_ulong(nhfp, &ocl->oc_sell_minseen, "hero-sell_minseen");
+        Sfi_ulong(nhfp, &ocl->oc_sell_maxseen, "hero-sell_maxseen");
+        Sfi_ulong(nhfp, &ocl->oc_buy_minseen, "hero-buy_minseen");
+        Sfi_ulong(nhfp, &ocl->oc_buy_maxseen, "hero-buy_maxseen");
+        Sfi_unsigned(nhfp, &len, "hero-uname_length");
+        ocl->oc_uname = 0;
+        if (len) {
+            ocl->oc_uname = (char *) alloc(len);
+            Sfi_char(nhfp, ocl->oc_uname, "hero-uname", (int) len);
+        }
+    }
+}
 
 void
 restnames(NHFILE *nhfp)

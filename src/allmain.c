@@ -539,7 +539,7 @@ can_some_hero_move(boolean here)
     int i;
 
     for (i = 0; i < gh.nheroes; ++i)
-        if (is_hero_playing(i) && (!here || is_hero_here(i))
+        if (is_hero_present(i) && (!here || is_hero_here(i))
             && HERO(i, struct you, u).umovement >= NORMAL_SPEED)
             return TRUE;
     return FALSE;
@@ -606,7 +606,8 @@ testseed_travel(void)
             dest.dnum = rn2(svn.n_dgns);
             dest.dlevel = 1 + rn2(svd.dungeons[dest.dnum].num_dunlevs);
         }
-        if (!on_level(&dest, &u.uz) && !In_endgame(&u.uz)
+        if (dest.dlevel /* 0: hero was gone when the game was restored */
+            && !on_level(&dest, &u.uz) && !In_endgame(&u.uz)
             && !In_endgame(&dest) && !In_tutorial(&dest)
             /* Fort Ludios has no way out until a portal leads there */
             && !Is_knox(&dest))
@@ -927,11 +928,13 @@ maybe_do_tutorial(void)
 void
 moveloop(boolean resuming)
 {
-    int i;
+    int i, first = resuming ? gh.active_hero : 0;
 
     for_each_hero(i)
         moveloop_preamble(resuming);
-    hero_switch(0);
+    hero_switch(first);
+    if (resuming)
+        heroes_aside_luck();
 
     /* the tutorial would replace the whole game */
     if (!resuming && gh.nheroes == 1)
@@ -941,6 +944,10 @@ moveloop(boolean resuming)
     rcfile_only_this_option(opt_mention_decor);
 
     for (;;) {
+#ifdef HERO_SERVER
+        if (is_hero_server)
+            herosrv_between_rounds();
+#endif
         if (gh.nheroes > 1)
             heroes_round();
         else

@@ -22,12 +22,28 @@
       <label for="places-wanted">Players</label>
       <input id="places-wanted" type="number" min="1" max="6" value="1" required>
     </p>
+    <p>
+      <label for="restart">When the game has been saved, it goes on</label>
+      <select id="restart">
+        <option value="everyone">when everyone is back</option>
+        <option value="majority" selected>when more than half are back, if they
+          agree</option>
+        <option value="anyone">when anyone is back, if they agree</option>
+      </select>
+    </p>
+    <p>
+      <label for="action-seconds">Seconds for an action</label>
+      <input id="action-seconds" type="number" min="0" value="0" required>
+      <span class="hint">after that, the hero passes turns until the player
+        presses a key; 0 for no limit</span>
+    </p>
     <p><button type="submit">Create</button></p>
   </form>
 </main>
 
 <main id="lobby" class="page" hidden>
-  <h1>Your hero</h1>
+  <h1 id="lobby-title">Your hero</h1>
+  <p id="saved-hint" hidden></p>
   <p class="hint">The address of this page is your key to the game: keep it
     to come back later, and don't show it to anyone else.</p>
   <form id="hero-form" autocomplete="off">
@@ -56,6 +72,10 @@
   <h2>Players</h2>
   <ul id="places"></ul>
   <p><button id="start" type="button" hidden>Start without the others</button></p>
+  <p id="start-vote" hidden>
+    <button id="vote-start" type="button">Go on without those who are missing</button>
+    <span id="start-votes" class="hint"></span>
+  </p>
   <section id="invite" hidden>
     <h2>Links for the other players</h2>
     <p class="hint">Give one to each of them. Whoever has a link plays that
@@ -65,8 +85,12 @@
   <section class="notes">
     <h2>Notes</h2>
     <ul>
-      <li>If you close the page, the game waits for you, and is saved
-        after a while.</li>
+      <li>If you close the page, the game waits for you for a while. Then the
+        others play on without you: your hero passes turns, and disappears
+        as soon as nothing threatens them. They return when you do. The game
+        is saved when nobody is left.</li>
+      <li>The <kbd>S</kbd> command suggests to the others to save the game and
+        stop.</li>
       <li>Some Ctrl keys belong to the browser and never reach the game
         (Ctrl-W, Ctrl-T and Ctrl-N in most browsers); use the
         <kbd>#</kbd> extended commands instead.</li>
@@ -76,6 +100,12 @@
 
 <div id="game" hidden>
   <p id="status" role="status"></p>
+  <p id="missing" hidden></p>
+  <p id="save-vote" role="alert" hidden>
+    <span id="save-votes"></span>
+    <button id="vote-save" type="button">Save and stop</button>
+    <button id="vote-play" type="button">Play on</button>
+  </p>
   <div id="terminal"></div>
   <details id="log" hidden>
     <summary>How the adventure went</summary>

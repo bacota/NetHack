@@ -116,9 +116,38 @@ void sf_log(NHFILE *, const char *, size_t, int, char *);
 #define Sfvalue_time_t(a) sfvalue_time_t(a)
 #define Sfvalue_size_t(a) sfvalue_size_t(a)
 
+#ifdef NH_TESTSEED
+/* for a test that compares saved games: NH_TESTSAVELOG names a file for the
+   names and bytes of all values that are written */
+static void
+testseed_sfo(const char *name, const void *value, size_t size)
+{
+    static FILE *fp = 0;
+    static boolean is_open = FALSE;
+    const uchar *byte = (const uchar *) value;
+    const char *fname;
+
+    if (!is_open) {
+        is_open = TRUE;
+        if ((fname = getenv("NH_TESTSAVELOG")) != 0)
+            fp = fopen(fname, "w");
+    }
+    if (!fp)
+        return;
+    fprintf(fp, "%s ", name);
+    while (size-- > 0)
+        fprintf(fp, "%02x", *byte++);
+    fprintf(fp, "\n");
+}
+#define TESTSEED_SFO(name, value, size) testseed_sfo(name, value, size)
+#else
+#define TESTSEED_SFO(name, value, size) /*empty*/
+#endif
+
 #define SF_A(dtyp) \
 void sfo_##dtyp(NHFILE *nhfp, dtyp *d_##dtyp, const char *myname)               \
 {                                                                               \
+    TESTSEED_SFO(myname, d_##dtyp, sizeof *d_##dtyp);                           \
     if (nhfp->fplog)                                                            \
         sf_log(nhfp, myname, sizeof *d_##dtyp, 1, Sfvalue_##dtyp(d_##dtyp));    \
     if (nhfp->structlevel) {                                                    \
@@ -158,6 +187,7 @@ void sfi_##dtyp(NHFILE *nhfp, dtyp *d_##dtyp, const char *myname)               
 #define SF_C(keyw, dtyp) \
 void sfo_##dtyp(NHFILE *nhfp, keyw dtyp *d_##dtyp, const char *myname)          \
 {                                                                               \
+    TESTSEED_SFO(myname, d_##dtyp, sizeof *d_##dtyp);                           \
     if (nhfp->fplog)                                                            \
         sf_log(nhfp, myname, sizeof *d_##dtyp, 1,                               \
                complex_dump((uchar *) d_##dtyp));                               \
@@ -199,6 +229,7 @@ void sfi_##dtyp(NHFILE *nhfp, keyw dtyp *d_##dtyp, const char *myname)          
 #define SF_X(xxx, dtyp) \
 void sfo_##dtyp(NHFILE *nhfp, xxx *d_##dtyp, const char *myname, int bfsz)      \
 {                                                                               \
+    TESTSEED_SFO(myname, d_##dtyp, sizeof *d_##dtyp);                           \
     if (nhfp->fplog)                                                            \
             sf_log(nhfp, myname, sizeof *d_##dtyp, 1,                           \
                    Sfvalue_##dtyp(d_##dtyp));                                   \
@@ -248,6 +279,7 @@ SF_X(uint8_t, bitfield)
 void
 sfo_char(NHFILE *nhfp, char *d_char, const char *myname, int cnt)
 {
+    TESTSEED_SFO(myname, d_char, (size_t) cnt);
     if (nhfp->fplog)
         sf_log(nhfp, myname, sizeof(char), cnt, Sfvalue_char(d_char, cnt));
     if (nhfp->structlevel) {

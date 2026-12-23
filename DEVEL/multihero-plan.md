@@ -671,9 +671,7 @@ close the old interface, open the new one, `docrt()`. That is left for later.
   `spbook.book`, `gx.xlock.box` and `gt.trapinfo.tobj` of the hero who leaves are cleared, the food and
   book with their ids kept. If an object goes away or into somebody's pack, the others forget it
   (`heroes_forget_obj()`).
-- **Checkpoint** (`savestateinlock()`), stage 8: write the files of all occupied levels from memory,
-  then level 0. Not on every change of level, as now, because then the level files wouldn't match
-  level 0.
+- **Checkpoint.** In server mode, complete saves (12.1) take the place of `savestateinlock()`.
 - **`goto_level()`**: only the departing hero's followers go. If other heroes stay, the old level is
   parked. If the target is occupied, it is unparked, and somebody who arrives where another one stands
   gets the nearest free place.
@@ -802,20 +800,26 @@ of client can show. The last hero gets it too, after today's questions.
 
 ### 12.1 What the engine writes
 
-- `savegamestate()` writes the hero count, active hero, then the
-  active hero as now, then each parked hero: the same calls run after `hero_switch()`. Map
-  memories and heroes who are set aside follow. Restoring does the reverse.
+- One function, `server_save()` in `src/save.c`, writes a complete save from memory while the game
+  goes on, for every occasion in 12.2. It frees nothing.
+- `savegamestate()` writes the hero count and the active hero's number, then the active hero as now.
+  Each other hero follows, by the same calls after `hero_switch()`, with what exists only with
+  several heroes (`struct hero_extra`) and their map memories. Restoring does the reverse. Pointers
+  into levels are written as ids, and `heroes_restored()` finds the things again when all levels
+  are there.
 - **Nothing about the interface is saved.** Each hero's message history is asked from their own
   interface (`getmsghistory()`), as plain text that any other kind can take back.
 - The level files of occupied levels are written from the levels in memory.
-- The save format changes twice: `struct edog` in stage 5 and the rest in stage 8. Increment
-  `EDITLEVEL` and update the `sfctool` handling each time. If this branch is later merged with
-  `bruce`, `src/bonecheck.c` needs the same change.
-- **Snapshots.** The host asks for a checkpoint at the start of a turn, every 100 turns and at each
-  level change, through the control channel. The engine writes the existing `INSURANCE`
-  files (make sure it is on in this build), and the host copies them to a new directory and then
-  switches a `current` link to it, so there is always one complete snapshot. After a crash or
-  power cut, the game goes back to it, using the logic of `recover`.
+- The save format has changed, also for games with one hero: `EDITLEVEL` is 1, and older saves and
+  bones aren't accepted. The code that `sfctool` shares with the game reads and writes the new
+  format, several heroes included, and compiles; it has not been run, because `sfctool` can't be
+  linked without Universal Ctags. If this branch is later merged with `bruce`, `src/bonecheck.c`
+  needs the same change.
+- **Snapshots.** The engine writes the save to `save/game.new` between two rounds, every 100 turns
+  and 10 turns after somebody has changed levels or was set aside, and renames it to `save/game`
+  when it is complete and on the disk. So there is always one complete save, and a crash or power
+  cut takes the game back to it. The message `saved` tells the host. An earlier version of this plan
+  used the `INSURANCE` files, which would have needed the logic of `recover` and a second format.
 
 ### 12.2 When a game is saved
 
@@ -834,8 +838,10 @@ build, turn, and for each place the token hash, kind of client, options, and the
 race, gender, alignment, level, and whether they are alive. The lobby can show a game that isn't
 running without starting it.
 
-`dorecover()` deletes the save file once it is loaded. The host keeps its own copy until the first
-snapshot of the resumed game is complete.
+`dorecover()` doesn't delete the save in server mode. The next one replaces it, and the end of the
+game deletes it. After a crash the host starts the engine again by itself, but only if that engine
+had made a new save: otherwise the same crash could repeat for ever, and the players have to
+restart the game.
 
 ### 12.3 Restarting
 
@@ -871,8 +877,11 @@ A save can be read only by a build with the same structures. The host stores eac
 under its id and restarts a game with the build that saved it. A build is deleted when no saved
 game needs it.
 
-With each build the host also records which kinds of interface it has. A kind of client that depends
-on the build, for example because of tile numbers, gets its files from that build too.
+The copies are in `.engines/<id>` in the directory for the games (`server/builds.mjs`).
+
+Left for the first other kind of client: with each build the host then also records which kinds of
+interface it has. A kind of client that depends on the build, for example because of tile numbers,
+gets its files from that build too.
 
 ## 13. Tests
 
@@ -912,7 +921,7 @@ run by `node --test`; the headless terminal gives tests the screen as text.
 7. **Browser**: one Playwright test with two pages: one creates a game, both choose their heroes and
    play it.
 8. **Different interfaces in one game.** A test-only interface, a copy of `hup_procs` that records
-   its calls, is given to one hero, who is played automatically, while the other uses `win/tty`.
+   its calls (`testseed_recorder()` in `herosrv.c`), is given to one hero, who is played automatically, while the other uses `win/tty`.
    Nothing meant for one may reach the other, and a game saved this way must restore with the two
    kinds exchanged. This keeps 7.1 and
    7.2 honest while the terminal is the only real interface. Also with two terminals: different
@@ -954,7 +963,10 @@ checked-out branch. Leave `nhweb/` (build output left from the `bruce` branch), 
    the fuzzer (`NH_TESTDEATHS`), and the scenes with shops come with stage 9.
 7. **Different levels**: section 9, 6.3 and 6.4, with the Rogue level part of test 8. The scenes are in
    `multihero/test/levels.test.mjs`; `NH_TESTLEVELS` makes the heroes of the fuzzer travel.
-8. **Saving and restarting**: section 12, 9.1 and 8.6, with the saving part of test 8.
+8. **Saving and restarting**: section 12, 9.1 and 8.6, with the saving part of test 8. The engine's part
+   is tested in `multihero/test/saving.test.mjs`: the fuzzer plays games in several runs of the engine,
+   and each save is compared with the one made right after restoring it (`NH_TESTSAVE`,
+   `NH_TESTSAVELOG`, `NH_TESTAWAY`). The host's part is in `several.test.mjs`.
 9. **Shared things**: section 11, including a quest per role, with the rest of test 9.
 10. **Documentation**: `multihero/README.md`, `doc/Guidebook.mn` and `.tex`, `doc/nethack.6`,
     `doc/fixes5-0-1.txt` (New Features).

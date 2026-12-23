@@ -4,7 +4,6 @@
 
 #include "hack.h"
 
-staticfn int prayer_done(void);
 staticfn void maybe_turn_mon_iter(struct monst *);
 staticfn struct obj *worst_cursed_item(void);
 staticfn int in_trouble(void);
@@ -2272,7 +2271,7 @@ dopray(void)
     return ECMD_TIME;
 }
 
-staticfn int
+int
 prayer_done(void) /* M. Stephenson (1.0.3b) */
 {
     aligntyp alignment = gp.p_aligntyp;

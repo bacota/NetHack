@@ -1023,6 +1023,12 @@ set_savefile_name(boolean regularize_it)
     char tmp[BUFSZ];
 #endif
 
+#if defined(HERO_SERVER) && !defined(SFCTOOL)
+    if (is_hero_server) { /* the game has a directory of its own */
+        Strcpy(gs.SAVEF, "save/game");
+        return;
+    }
+#endif
 #ifdef VMS
     Sprintf(gs.SAVEF, "[.save]%d%s", getuid(), svp.plname);
     regoffset = 7;

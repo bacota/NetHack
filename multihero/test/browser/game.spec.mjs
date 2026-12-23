@@ -146,3 +146,80 @@ test('two players in one game', async ({ browser }) => {
     await bob.screenshot({ path: test.info().outputPath('bob.png') });
     expect(problems).toEqual([[], []]);
 });
+
+test('save with two players, and one goes on alone', async ({ browser }) => {
+    const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
+    const pages = await Promise.all([1, 2].map(async () =>
+        (await browser.newContext()).newPage()));
+    const [alice, bob] = pages;
+    const problems = pages.map(watch);
+    await alice.goto(server.url);
+    await alice.getByLabel('Password').fill('xyzzy');
+    await alice.getByLabel('Players').fill('2');
+    await alice.getByLabel('When the game has been saved').selectOption('anyone');
+    await alice.getByLabel('Seconds for an action').fill('600');
+    await alice.getByRole('button', { name: 'Create' }).click();
+    const link = await alice.getByLabel('Link for player 2').inputValue();
+    await bob.goto(link);
+    for (const [page, name] of [[alice, 'Alice'], [bob, 'Bob']]) {
+        await page.getByLabel('Name', { exact: true }).fill(name);
+        await page.getByLabel('Role').selectOption('Valkyrie');
+        await page.getByLabel('NetHack options').fill(OPTIONS);
+        await page.getByRole('button', { name: 'Play' }).click();
+    }
+    // whoever is asked something answers, until both see the map
+    const arrive = (players) => expect.poll(async () => {
+        const texts = await Promise.all(players.map(screen));
+        for (const [i, text] of texts.entries())
+            if (/--More/.test(text))
+                await players[i].keyboard.press('Enter');
+        return texts.every((text) => /T:\d/.test(text) && !/--More/.test(text));
+    }, { intervals: [200], timeout: 15_000 }).toBe(true);
+    await arrive(pages);
+
+    // one suggests it, the other plays on; then they agree
+    await expect(alice.getByRole('status')).toHaveText('Your turn');
+    await alice.keyboard.type('Sy');
+    await expect(bob.getByText('Alice suggests')).toBeVisible();
+    await expect(alice.getByText('You suggest')).toBeVisible();
+    await expect(alice.getByRole('button', { name: 'Save and stop' })).toBeHidden();
+    // there is still room for the whole terminal
+    await expect.poll(() => bob.evaluate(() => {
+        const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;
+        return bottom('.xterm-screen') <= innerHeight && bottom('.xterm-screen') > innerHeight / 2;
+    })).toBe(true);
+    await bob.screenshot({ path: test.info().outputPath('vote.png') });
+    await bob.getByRole('button', { name: 'Play on' }).click();
+    await expect(alice.getByText('You suggest')).toBeHidden();
+    await expect(alice.getByRole('status')).toHaveText('Your turn');
+    await alice.keyboard.type('Sy');
+    await bob.getByRole('button', { name: 'Save and stop' }).click();
+    for (const page of pages)
+        await expect(page.getByRole('status')).toHaveText(/The game is saved/);
+    await bob.close();
+
+    // the waiting room
+    await alice.reload();
+    await expect(alice.getByRole('heading', { name: 'Saved game' })).toBeVisible();
+    await expect(alice.getByText(/The game was saved in turn \d+/)).toBeVisible();
+    await alice.screenshot({ path: test.info().outputPath('waiting.png') });
+    await alice.getByRole('button', { name: 'Go on without' }).click();
+    await arrive([alice]);
+    await expect(alice.getByText('Not here: Bob')).toBeVisible();
+    await alice.keyboard.type('5s');
+    await shows(alice, /T:([4-9]|\d\d)/);
+    expect((await screen(alice)).split('@').length - 1).toBe(1);
+
+    // the other one comes back
+    const again = await (await browser.newContext()).newPage();
+    problems.push(watch(again));
+    await again.goto(link);
+    await expect.poll(async () => {
+        if (/--More/.test(await screen(again)))
+            await again.keyboard.press('Enter');
+        await alice.keyboard.type('s');
+        return (await screen(alice)).split('@').length - 1;
+    }, { intervals: [300], timeout: 15_000 }).toBe(2);
+    await expect(alice.getByText('Not here')).toBeHidden();
+    expect(problems.flat()).toEqual([]);
+});

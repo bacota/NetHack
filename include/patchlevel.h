@@ -19,7 +19,7 @@
  * Incrementing EDITLEVEL can be used to force invalidation of old bones
  * and save files.
  */
-#define EDITLEVEL 0
+#define EDITLEVEL 1
 
 /*
  * Development status possibilities.
@@ -69,7 +69,7 @@
  * to individual level files matter; changes to general game state don't)
  * but the extra complexity to support that is not worth the effort.]
  */
-#define VERSION_COMPATIBILITY 0x05000000L
+/* #define VERSION_COMPATIBILITY 0x05000000L */
 
 /****************************************************************************/
 /* Version 5.0.x */

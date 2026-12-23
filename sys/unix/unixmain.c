@@ -262,7 +262,8 @@ main(int argc, char *argv[])
     if (*svp.plname && (nhfp = restore_saved_game()) != 0) {
         const char *fq_save = fqname(gs.SAVEF, SAVEPREFIX, 1);
 
-        (void) chmod(fq_save, 0); /* disallow parallel restores */
+        if (!is_hero_server)
+            (void) chmod(fq_save, 0); /* disallow parallel restores */
 #ifndef NO_SIGNAL
         (void) signal(SIGINT, (SIG_RET_TYPE) done1);
 #endif
@@ -274,7 +275,9 @@ main(int argc, char *argv[])
 #endif
         /* if there are early trouble-messages issued, let's
          * not go overtop of them with a pline just yet */
-        if (ge.early_raw_messages)
+        if (is_hero_server)
+            ; /* the client shows what happens */
+        else if (ge.early_raw_messages)
             raw_print("Restoring save file...");
         else
             pline("Restoring save file...");
@@ -282,7 +285,7 @@ main(int argc, char *argv[])
         if (dorecover(nhfp)) {
             resuming = TRUE; /* not starting new game */
             wd_message();
-            if (discover || wizard) {
+            if ((discover || wizard) && !is_hero_server) {
                 /* this seems like a candidate for paranoid_confirmation... */
                 if (y_n("Do you want to keep the save file?") == 'n') {
                     (void) delete_savefile();
@@ -297,6 +300,10 @@ main(int argc, char *argv[])
         }
     }
 
+#ifdef HERO_SERVER
+    if (is_hero_server)
+        herosrv_restored(resuming);
+#endif
     if (!resuming) {
         boolean neednewlock = (!*svp.plname);
         /* new game:  start by choosing role, race, etc;

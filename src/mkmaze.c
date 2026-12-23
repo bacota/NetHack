@@ -2134,7 +2134,6 @@ mv_bubble(struct bubble *b, coordxy dx, coordxy dy, boolean ini)
         }
     }
 }
-#endif /* !SFCTOOL */
 
 /* the active hero goes to another level */
 void
@@ -2156,5 +2155,6 @@ mkmaze_level_state(hero_state_fn fn)
 {
     LEVEL_STATE(up);
 }
+#endif /* !SFCTOOL */
 
 /*mkmaze.c*/

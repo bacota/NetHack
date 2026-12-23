@@ -5,8 +5,6 @@
 
 #include "hack.h"
 
-staticfn int unstolenarm(void);
-staticfn int stealarm(void);
 staticfn void worn_item_removal(struct monst *, struct obj *);
 
 /* proportional subset of gold; return value actually fits in an int */
@@ -143,7 +141,7 @@ unresponsive(void)
 
 /* called via (*ga.afternmv)() when hero finishes taking off armor that
    was slated to be stolen but the thief died in the interim */
-staticfn int
+int
 unstolenarm(void)
 {
     struct obj *obj;
@@ -161,7 +159,7 @@ unstolenarm(void)
 }
 
 /* finish stealing an item of armor which takes multiple turns to take off */
-staticfn int
+int
 stealarm(void)
 {
     struct monst *mtmp;

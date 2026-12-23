@@ -145,6 +145,8 @@ extern int unfixable_trouble_count(boolean);
 extern void init_artifacts(void);
 extern void save_artifacts(NHFILE *);
 extern void restore_artifacts(NHFILE *);
+extern void save_artifact_knowledge(NHFILE *) NONNULLARG1;
+extern void restore_artifact_knowledge(NHFILE *) NONNULLARG1;
 extern const char *artiname(int);
 extern struct obj *mk_artifact(struct obj *, aligntyp, uchar, boolean);
 extern const char *artifact_name(const char *, short *, boolean) NONNULLARG1;
@@ -765,6 +767,12 @@ extern boolean doffing(struct obj *) NONNULLARG1;
 extern void cancel_doff(struct obj *, long) NONNULLARG1;
 extern void cancel_don(void);
 extern int stop_donning(struct obj *); /* doseduce() calls with NULL */
+extern int Armor_on(void);
+extern int Cloak_on(void);
+extern int Helmet_on(void);
+extern int Gloves_on(void);
+extern int Shield_on(void);
+extern int Shirt_on(void);
 extern int Armor_off(void);
 extern int Armor_gone(void);
 extern int Helmet_off(void);
@@ -819,6 +827,8 @@ extern void mon_catchup_elapsed_time(struct monst *, long) NONNULLARG1;
 extern void keepdogs(boolean);
 extern void migrate_to_level(struct monst *, xint16, xint16, coord *) NONNULLARG1;
 extern void discard_migrations(void);
+extern void companions_leave(int);
+extern void companions_return(int);
 extern int dogfood(struct monst *, struct obj *) NONNULLPTRS;
 extern boolean tamedog(struct monst *, struct obj *, boolean) NONNULLARG1;
 extern void abuse_dog(struct monst *) NONNULLARG1;
@@ -888,6 +898,8 @@ extern int def_char_is_furniture(char);
 
 extern void save_dungeon(NHFILE *, boolean, boolean) NONNULLARG1;
 extern void restore_dungeon(NHFILE *) NONNULLARG1;
+extern void save_overview(NHFILE *) NONNULLARG1;
+extern void restore_overview(NHFILE *) NONNULLARG1;
 extern void insert_branch(branch *, boolean) NONNULLARG1;
 extern void init_dungeons(void);
 extern s_level *find_level(const char *) NONNULLARG1;
@@ -969,6 +981,8 @@ extern void eatmupdate(void);
 extern boolean is_edible(struct obj *) NONNULLARG1;
 extern void init_uhunger(void);
 extern int Hear_again(void);
+extern int eatmdone(void);
+extern int unfaint(void);
 extern boolean eating_glob(struct obj *);
 extern void reset_eat(void);
 extern unsigned obj_nutrition(struct obj *) NONNULLARG1;
@@ -1321,8 +1335,11 @@ extern void leave_hero_bubble(void);
 extern void mkmaze_hero_state(hero_state_fn);
 extern timer_element *level_timers_take(void);
 extern void level_timers_put(timer_element *);
+extern timer_element *hero_timers_take(int);
+extern void timers_postpone(timer_element *, long);
 extern light_source *level_lights_take(void);
 extern void level_lights_put(light_source *);
+extern light_source *hero_lights_take(int);
 extern void level_park(void);
 extern boolean level_unpark(int);
 extern int occupied_levels(int *) NONNULLARG1;
@@ -1358,6 +1375,22 @@ extern void hero_missed_by_you(struct monst *) NONNULLARG1;
 extern void heroes_genocided(void);
 extern void heroes_detect(int);
 extern boolean is_hero_playing(int);
+extern boolean is_hero_present(int);
+extern boolean is_hero_aside(int);
+extern boolean is_hero_threatened(void);
+extern boolean hero_set_aside(int);
+extern boolean hero_return(int);
+extern void hero_exchange(int);
+extern void heroes_before_save(void);
+extern void heroes_after_save(void);
+extern void hero_extra_get(struct hero_extra *) NONNULLARG1;
+extern void hero_extra_put(const struct hero_extra *) NONNULLARG1;
+extern struct level_memory *hero_memory(void);
+extern void hero_set_memory(struct level_memory *);
+extern boolean hero_restores_monst(struct monst *) NONNULLARG1;
+extern void hero_restores_chain(struct obj *) NONNULLARG1;
+extern void heroes_restored(void);
+extern void heroes_aside_luck(void);
 extern int heroes_playing(void);
 extern boolean is_hero_leaving(void);
 extern void hero_is_done(int, const char *) NONNULLARG2;
@@ -2329,6 +2362,8 @@ extern boolean objdescr_is(struct obj *, const char *) NONNULLARG2;
 extern void oinit(void);
 extern void savenames(NHFILE *) NONNULLARG1;
 extern void restnames(NHFILE *) NONNULLARG1;
+extern void save_type_knowledge(NHFILE *) NONNULLARG1;
+extern void restore_type_knowledge(NHFILE *) NONNULLARG1;
 extern void observe_object(struct obj *) NONNULLARG1;
 extern void discover_object(int, boolean, boolean, boolean);
 extern void undiscover_object(int);
@@ -2712,6 +2747,7 @@ extern void desecrate_altar(boolean, aligntyp);
 extern int dosacrifice(void);
 extern boolean can_pray(boolean);
 extern int dopray(void);
+extern int prayer_done(void);
 extern const char *u_gname(void);
 extern int doturn(void);
 extern int altarmask_at(coordxy, coordxy);
@@ -2986,6 +3022,10 @@ extern void free_CapMons(void);
 
 extern int dosave(void);
 extern int dosave0(void);
+#ifdef HERO_SERVER
+extern boolean server_save(void);
+extern int server_stop_save(void);
+#endif
 extern boolean tricked_fileremoved(NHFILE *, char *) NONNULLARG2;
 #ifdef INSURANCE
 extern void savestateinlock(void);
@@ -3299,6 +3339,8 @@ extern int steal(struct monst *, char *) NONNULLARG1;
    that leads to impossible(). Prevents NONNULLARG12. */
 extern int mpickobj(struct monst *, struct obj *) NONNULLARG1;
 extern void stealamulet(struct monst *) NONNULLARG1;
+extern int stealarm(void);
+extern int unstolenarm(void);
 extern void maybe_absorb_item(struct monst *, struct obj *, int, int) NONNULLARG12;
 extern void mdrop_obj(struct monst *, struct obj *, boolean) NONNULLARG12;
 extern void mdrop_special_objs(struct monst *) NONNULLARG1;
@@ -3661,6 +3703,12 @@ extern FILE *hero_output(void);
 extern void hero_attacked(void);
 extern int hero_getch(void);
 extern boolean hero_is_auto(void);
+extern void herosrv_save_soon(void);
+extern void herosrv_saved(void);
+extern void herosrv_between_rounds(void);
+extern void herosrv_propose_save(void);
+extern void herosrv_restored(boolean);
+ATTRNORETURN extern void herosrv_stop(void) NORETURN;
 #endif
 
 /* ### unixmain.c ### */
@@ -3982,6 +4030,9 @@ extern char *genl_getmsghistory(boolean);
 extern void genl_putmsghistory(const char *, boolean) NONNULLARG1;
 #ifdef HANGUPHANDLING
 extern void nhwindows_hangup(void);
+#ifdef NH_TESTSEED
+extern void silent_windowprocs(void);
+#endif
 #endif
 extern void genl_status_init(void);
 extern void genl_status_finish(void);

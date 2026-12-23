@@ -1146,11 +1146,7 @@ done(int how)
         return;
     }
     if (heroes_playing() > 1 && how != PANICKED && how != TRICKED
-        && !program_state.panicking
-#ifdef HANGUPHANDLING
-        && !program_state.done_hup
-#endif
-        ) {
+        && !program_state.panicking) {
         done_for_hero(how);
         return;
     }
@@ -1467,6 +1463,11 @@ really_done(int how)
     program_state.gameover = 1;
     /* in case of a subsequent panic(), there's no point trying to save */
     program_state.something_worth_saving = 0;
+#ifdef HERO_SERVER
+    /* after an error the game can go on from the last save */
+    if (is_hero_server && how != PANICKED && how != TRICKED)
+        (void) delete_savefile();
+#endif
 #ifdef HANGUPHANDLING
     if (program_state.done_hup)
         done_stopprint++;

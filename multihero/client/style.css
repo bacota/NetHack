@@ -92,6 +92,17 @@ kbd, code {
     background: #112;
 }
 
+#missing, #save-vote {
+    flex: none;
+    margin: 0;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.9rem;
+}
+
+#save-vote {
+    background: #331;
+}
+
 #terminal {
     flex: 1;
     min-height: 0;
