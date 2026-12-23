@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+// The server for games with several players: the client's files over HTTP,
+// and a WebSocket per player.  README.md says how to run it.
+//
+// Text messages are JSON and the same for every kind of client; binary
+// messages are the kind's own (clients/).
+
+import { timingSafeEqual, createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { WebSocketServer } from 'ws';
+import { Game, PlayerError } from './game.mjs';
+import { identify } from './identity.mjs';
+import { loadRoles } from './roles.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const xterm = path.join(root, 'node_modules', '@xterm', 'xterm');
+
+const HTML = 'text/html; charset=utf-8';
+const SCRIPT = 'text/javascript; charset=utf-8';
+const CSS = 'text/css; charset=utf-8';
+const FILES = new Map([
+    ['/', { file: path.join(root, 'client', 'index.html'), type: HTML }],
+    ['/app.mjs', { file: path.join(root, 'client', 'app.mjs'), type: SCRIPT }],
+    ['/term.mjs', { file: path.join(root, 'client', 'term.mjs'), type: SCRIPT }],
+    ['/style.css', { file: path.join(root, 'client', 'style.css'), type: CSS }],
+    ['/xterm.mjs', { file: path.join(xterm, 'lib', 'xterm.mjs'), type: SCRIPT }],
+    ['/xterm.css', { file: path.join(xterm, 'css', 'xterm.css'), type: CSS }],
+]);
+const HEADERS = {
+    // xterm.js makes style elements
+    'content-security-policy': "default-src 'none'; script-src 'self'; "
+        + "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+        + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'no-cache',
+};
+
+// several heroes in one game come with stage 5 of DEVEL/multihero-plan.md
+const MAX_PLACES_SO_FAR = 1;
+const MAX_MESSAGE_BYTES = 16 * 1024;
+const MESSAGES_PER_SECOND = 100;
+const WRONG_PASSWORD_MS = 1000;
+const JOIN_MS = 30_000;
+
+const isSamePassword = (a, b) => timingSafeEqual(
+    ...[a, b].map((text) => createHash('sha256').update(text).digest()));
+
+async function serveFile(req, res) {
+    const entry = FILES.get(new URL(req.url, 'http://localhost').pathname);
+    if (!['GET', 'HEAD'].includes(req.method)) {
+        res.writeHead(405, { ...HEADERS, allow: 'GET, HEAD' }).end();
+    } else if (!entry) {
+        res.writeHead(404, { ...HEADERS, 'content-type': 'text/plain' }).end('Not found\n');
+    } else {
+        const body = await fs.readFile(entry.file);
+        res.writeHead(200, {
+            ...HEADERS, 'content-type': entry.type, 'content-length': body.length,
+        }).end(req.method === 'HEAD' ? undefined : body);
+    }
+}
+
+// Options:
+//   engineDir  playground of an installed engine: nethack, nhdat, sysconf...
+//   gamesDir   where the games are kept
+//   password   needed to create a game; without one nobody can
+//   origins    origins of pages that may connect, besides the server's own
+//   graceMs    how long a game waits when all its players have gone
+//   canDebug   allow games in wizard mode, for tests
+//   engineEnv  more environment variables for the engine, for tests
+//   log        a function that takes a line
+export async function startServer({
+    port = 8080, host = '127.0.0.1', engineDir, gamesDir, password = '', origins = [],
+    graceMs = 120_000, canDebug = false, engineEnv = {}, log = console.error,
+}) {
+    const context = { rules: await loadRoles(engineDir), engineDir, engineEnv, graceMs, log };
+    const players = new Map();      // player id -> { game, place }
+    const games = new Set();
+    const add = (game) => {
+        games.add(game);
+        game.playerIds.forEach((id, place) => players.set(id, { game, place }));
+    };
+
+    await fs.mkdir(gamesDir, { recursive: true });
+    await Promise.all((await fs.readdir(gamesDir)).map(async (name) => {
+        try {
+            add(await Game.load({ dir: path.join(gamesDir, name), server: context }));
+        } catch (err) {
+            log(`game ${name} can't be loaded: ${err.message}`);
+        }
+    }));
+
+    const server = http.createServer((req, res) => {
+        serveFile(req, res).catch((err) => {
+            log(`${req.url}: ${err.message}`);
+            if (!res.headersSent)
+                res.writeHead(500, HEADERS);
+            res.end();
+        });
+    });
+    const sockets = new WebSocketServer({
+        noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false,
+    });
+
+    const isAllowedOrigin = (req) => {
+        const { origin } = req.headers;
+        return origin !== undefined
+            && (origins.includes(origin) || URL.parse(origin)?.host === req.headers.host);
+    };
+    server.on('upgrade', (req, socket, head) => {
+        socket.on('error', () => {});
+        if (new URL(req.url, 'http://localhost').pathname !== '/play' || !isAllowedOrigin(req)) {
+            socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+            return;
+        }
+        sockets.handleUpgrade(req, socket, head, (ws) => serve(ws));
+    });
+
+    async function create({ message, connection }) {
+        if (!password || typeof message.password !== 'string'
+            || !isSamePassword(message.password, password)) {
+            await new Promise((resolve) => setTimeout(resolve, WRONG_PASSWORD_MS));
+            throw new PlayerError(password ? 'That password is wrong.'
+                : 'Nobody can create games here: the server has no password for it.');
+        }
+        const most = Math.min(context.rules.maxHeroes, MAX_PLACES_SO_FAR);
+        const { places = 1, isDebug = false } = message;
+        if (!Number.isInteger(places) || places < 1 || places > most)
+            throw new PlayerError(`A game has 1 to ${most} places.`);
+        if (isDebug && !canDebug)
+            throw new PlayerError('This server has no games in wizard mode.');
+        const { game, tokens } = await Game.create({
+            gamesDir, server: context, places, isDebug: Boolean(isDebug),
+        });
+        add(game);
+        connection.send({ type: 'created', game: game.id, tokens });
+    }
+
+    function serve(ws) {
+        let player = null;          // { game, place } after 'join'
+        let budget = MESSAGES_PER_SECOND;
+        let work = Promise.resolve();
+        const connection = {
+            send: (message) => ws.send(JSON.stringify(message)),
+            sendBinary: (data) => ws.send(data),
+            close: (reason) => ws.close(1000, reason),
+        };
+        const refill = setInterval(() => { budget = MESSAGES_PER_SECOND; }, 1000);
+        const joinTimer = setTimeout(() => { if (!player) ws.close(1008, 'too slow'); }, JOIN_MS);
+
+        async function text(message) {
+            const { game, place } = player ?? {};
+            if (message.type === 'create' && !player) {
+                await create({ message, connection });
+            } else if (message.type === 'join' && !player) {
+                const found = players.get(identify(message));
+                if (!found)
+                    throw new PlayerError('That link belongs to no game on this server.');
+                if (ws.readyState !== ws.OPEN)
+                    return;
+                player = found;
+                await found.game.connect({ place: found.place, kind: message.client, connection });
+            } else if (message.type === 'hero' && player) {
+                await game.chooseHero({ place, choice: message });
+            } else if (message.type === 'chat' && player) {
+                game.chat({ place, text: message.text });
+            } else {
+                throw new PlayerError('The server doesn\'t understand that message.');
+            }
+        }
+
+        async function handle(data, isBinary) {
+            try {
+                if (isBinary) {
+                    player?.game.binary({ place: player.place, data });
+                    return;
+                }
+                let message;
+                try {
+                    message = JSON.parse(data);
+                } catch {
+                    message = null;
+                }
+                await text(message !== null && typeof message === 'object' ? message : {});
+            } catch (err) {
+                if (!(err instanceof PlayerError))
+                    log(err.stack);
+                connection.send({
+                    type: 'error',
+                    text: err instanceof PlayerError ? err.message : 'Something went wrong on the server.',
+                });
+            }
+        }
+
+        ws.on('message', (data, isBinary) => {
+            if (--budget < 0)
+                ws.close(1008, 'too many messages');
+            else    // one after the other, in order
+                work = work.then(() => handle(data, isBinary));
+        });
+        ws.on('error', () => {});   // 'close' follows
+        ws.on('close', () => {
+            clearInterval(refill);
+            clearTimeout(joinTimer);
+            work = work.then(() => player?.game.disconnect({ place: player.place, connection }));
+        });
+    }
+
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, resolve);
+    });
+    return {
+        url: `http://${host.includes(':') ? `[${host}]` : host}:${server.address().port}`,
+        // saves all games
+        async close() {
+            server.close();
+            await Promise.all([...games].map((game) => game.close()));
+            for (const ws of sockets.clients)
+                ws.close(1001);
+            server.closeAllConnections();
+        },
+    };
+}
+
+async function main() {
+    const { values } = parseArgs({
+        options: {
+            engine: { type: 'string' },
+            games: { type: 'string', default: path.join(root, 'games') },
+            port: { type: 'string', default: '8080' },
+            host: { type: 'string', default: '127.0.0.1' },
+            origin: { type: 'string', multiple: true, default: [] },
+            debug: { type: 'boolean', default: false },
+        },
+    });
+    if (!values.engine) {
+        console.error('usage: MULTIHERO_PASSWORD=... node server/host.mjs --engine PLAYGROUND'
+            + ' [--games DIR] [--port 8080] [--host 127.0.0.1] [--origin URL]... [--debug]');
+        process.exit(2);
+    }
+    const server = await startServer({
+        engineDir: path.resolve(values.engine), gamesDir: path.resolve(values.games),
+        port: Number(values.port), host: values.host, origins: values.origin,
+        password: process.env.MULTIHERO_PASSWORD, canDebug: values.debug,
+    });
+    console.log(`NetHack for several players: ${server.url}/`);
+    let isStopping = false;
+    for (const signal of ['SIGINT', 'SIGTERM'])
+        process.on(signal, () => {
+            if (isStopping)
+                return;
+            isStopping = true;
+            console.log('saving the games');
+            server.close().then(() => process.exit(0));
+        });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+    main().catch((err) => {
+        console.error(err.message);
+        process.exit(1);
+    });

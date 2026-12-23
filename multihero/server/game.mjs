@@ -1,0 +1,329 @@
+// One game: its directory, its places and who plays them, and the engine
+// while it runs.  What depends on the kind of client is in clients/.
+//
+// A game is in one of these states:
+//   gathering  players choose their heroes
+//   running    the engine runs
+//   saved      it has saved the game; it starts again when a player comes
+//   ended
+
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import * as terminal from './clients/terminal.mjs';
+import { Engine, optionLines } from './engine.mjs';
+import { newPlayer } from './identity.mjs';
+import { checkChoice, completeChoice, isValidName } from './roles.mjs';
+
+const CLIENT_KINDS = new Map([[terminal.kind, terminal]]);
+const SHARED_FILES = ['nethack', 'nhdat', 'symbols', 'license'];
+const OWN_FILES = ['perm', 'record', 'logfile', 'xlogfile', 'livelog', 'paniclog'];
+const SCREEN = { rows: 24, cols: 80 };
+const MAX_OPTIONS_TEXT = 4000;
+const MAX_OPTION = 200;
+const MAX_CHAT = 500;
+
+// an error whose text the player may see
+export class PlayerError extends Error {}
+
+const refuse = (text) => { throw new PlayerError(text); };
+
+async function isRunning(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+// the settings for a game's sysconf, instead of those of the engine's
+async function writeSysconf({ from, to, isDebug }) {
+    const own = {
+        WIZARDS: isDebug ? '*' : '', EXPLORERS: '', SHELLERS: '', PERS_IS_UID: '0',
+        MAXPLAYERS: '1',
+    };
+    const lines = (await fs.readFile(from, 'utf8')).split('\n')
+        .filter((line) => !Object.keys(own).some((key) => line.startsWith(`${key}=`)));
+    // an empty value isn't accepted; without the line nobody is allowed
+    for (const [key, value] of Object.entries(own))
+        if (value)
+            lines.push(`${key}=${value}`);
+    await fs.writeFile(to, `${lines.join('\n')}\n`);
+}
+
+export class Game {
+    #dir;
+    #server;            // { rules, engineDir, engineEnv, graceMs, log }
+    #meta;
+    #connections;       // for each place, or null
+    #screens = [];      // for each place, while running
+    #engine = null;
+    #turnOf = null;     // the place the engine waits for
+    #starting = null;   // promise
+    #isStopRequested = false;
+    #isClosing = false;
+    #graceTimer = null;
+
+    constructor({ dir, server, meta }) {
+        this.#dir = dir;
+        this.#server = server;
+        this.#meta = meta;
+        this.#connections = meta.places.map(() => null);
+    }
+
+    // returns the game and the tokens of its places
+    static async create({ gamesDir, server, places, isDebug = false }) {
+        const id = randomBytes(8).toString('hex');
+        const dir = path.join(gamesDir, id);
+        await fs.mkdir(path.join(dir, 'save'), { recursive: true });
+        for (const name of SHARED_FILES)
+            await fs.symlink(path.resolve(server.engineDir, name), path.join(dir, name));
+        for (const name of OWN_FILES)
+            await fs.writeFile(path.join(dir, name), '');
+        await writeSysconf({
+            from: path.join(server.engineDir, 'sysconf'), to: path.join(dir, 'sysconf'), isDebug,
+        });
+        const players = Array.from({ length: places }, newPlayer);
+        const game = new Game({
+            dir,
+            server,
+            meta: {
+                id, isDebug, state: 'gathering', created: new Date().toISOString(),
+                places: players.map(({ playerId }) => ({ playerId, hero: null })),
+            },
+        });
+        await game.#store();
+        return { game, tokens: players.map(({ token }) => token) };
+    }
+
+    // a game from an earlier run of the server
+    static async load({ dir, server }) {
+        const meta = JSON.parse(await fs.readFile(path.join(dir, 'game.json'), 'utf8'));
+        const game = new Game({ dir, server, meta });
+        if (meta.state === 'running') {
+            // the server stopped without stopping the engine, which notices
+            // that and saves the game
+            for (let i = 0; i < 100 && meta.pid && await isRunning(meta.pid); i++)
+                await new Promise((resolve) => setTimeout(resolve, 100));
+            meta.state = await game.#hasSave() ? 'saved' : 'ended';
+            await game.#store();
+        }
+        return game;
+    }
+
+    get id() { return this.#meta.id; }
+    get state() { return this.#meta.state; }
+    get playerIds() { return this.#meta.places.map((place) => place.playerId); }
+
+    async #store() {
+        const file = path.join(this.#dir, 'game.json');
+        await fs.writeFile(`${file}.new`, `${JSON.stringify(this.#meta, null, 1)}\n`);
+        await fs.rename(`${file}.new`, file);
+    }
+
+    async #hasSave() {
+        return (await fs.readdir(path.join(this.#dir, 'save'))).length > 0;
+    }
+
+    #broadcast(message) {
+        for (const connection of this.#connections)
+            connection?.send(message);
+    }
+
+    #sendLobby() {
+        const places = this.#meta.places.map(({ hero }, i) => ({
+            hero: hero && {
+                name: hero.name, role: hero.role, race: hero.race, gender: hero.gender,
+                align: hero.align,
+            },
+            isConnected: this.#connections[i] !== null,
+        }));
+        this.#broadcast({ type: 'lobby', state: this.state, places });
+    }
+
+    // --- connections: { send(message), sendBinary(data), close(reason) }
+
+    async connect({ place, kind, connection }) {
+        if (!CLIENT_KINDS.has(kind))
+            refuse('This server has no games for that kind of client.');
+        this.#connections[place]?.close('replaced');
+        this.#connections[place] = connection;
+        clearTimeout(this.#graceTimer);
+        connection.send({
+            type: 'hello', game: this.id, place, protocol: 1, state: this.state,
+            rules: this.#server.rules,
+        });
+        this.#sendLobby();
+        if (this.state === 'running') {
+            this.#showScreen(place);
+            this.#sendTurn(connection);
+        } else if (this.state === 'saved') {
+            await this.#start();
+        } else if (this.state === 'ended') {
+            connection.send({ type: 'ended', state: 'ended' });
+        }
+    }
+
+    disconnect({ place, connection }) {
+        connection.detach?.();
+        if (this.#connections[place] !== connection)
+            return;             // another one has replaced it
+        this.#connections[place] = null;
+        this.#sendLobby();
+        if (this.state === 'running' && this.#connections.every((c) => c === null))
+            this.#graceTimer = setTimeout(() => this.#requestStop(), this.#server.graceMs);
+    }
+
+    #showScreen(place) {
+        const connection = this.#connections[place];
+        if (!connection || !this.#screens[place])
+            return;
+        connection.detach?.();
+        connection.detach = this.#screens[place].attach((data) => connection.sendBinary(data));
+    }
+
+    #sendTurn(connection) {
+        if (this.#turnOf !== null)
+            connection.send({ type: 'waiting', place: this.#turnOf });
+    }
+
+    // --- messages from clients
+
+    binary({ place, data }) {
+        this.#screens[place]?.message(data);
+    }
+
+    async chooseHero({ place, choice }) {
+        if (this.state !== 'gathering')
+            refuse('The game has already started.');
+        const { name, options = '' } = choice;
+        if (!isValidName(name))
+            refuse('A name has 1 to 31 letters and digits.');
+        if (this.#meta.places.some(({ hero }, i) =>
+            i !== place && hero?.name.toLowerCase() === name.toLowerCase()))
+            refuse('Another hero has that name already.');
+        if (typeof options !== 'string' || options.length > MAX_OPTIONS_TEXT
+            || optionLines(options).some((o) => o.length > MAX_OPTION || /[^\x20-\x7e]/.test(o)))
+            refuse('The options are too long, or have characters that NetHack can\'t read.');
+        const hero = { name, options };
+        for (const key of ['role', 'race', 'gender', 'align'])
+            hero[key] = typeof choice[key] === 'string' ? choice[key] : '';
+        try {
+            checkChoice(this.#server.rules, hero);
+        } catch (err) {
+            refuse(err.message);
+        }
+        this.#meta.places[place].hero = hero;
+        await this.#store();
+        this.#sendLobby();
+        if (this.#meta.places.every((p) => p.hero) && this.#connections.every((c) => c))
+            await this.#start();
+    }
+
+    chat({ place, text }) {
+        if (typeof text !== 'string' || !text.trim() || text.length > MAX_CHAT)
+            refuse('That message is empty or too long.');
+        this.#broadcast({ type: 'chat', place, text });
+    }
+
+    // --- the engine
+
+    #start() {
+        this.#starting ??= this.#startEngine().finally(() => { this.#starting = null; });
+        return this.#starting;
+    }
+
+    async #startEngine() {
+        const { places } = this.#meta;
+        if (this.state === 'gathering')
+            for (const place of places)
+                Object.assign(place.hero, completeChoice(this.#server.rules, place.hero));
+        this.#isStopRequested = false;
+        this.#turnOf = null;
+        // clients that stay from an earlier run get an empty screen first
+        this.#screens.forEach((screen) => screen.close());
+        this.#screens = places.map((_, i) => new terminal.Screen({
+            ...SCREEN, toEngine: (data) => this.#engine?.input(i, data),
+        }));
+        const engine = await Engine.start({
+            dir: this.#dir,
+            heroes: places.map(({ hero }) => ({ ...hero, ...SCREEN })),
+            isDebug: this.#meta.isDebug,
+            env: this.#server.engineEnv,
+            handlers: {
+                output: (i, data) => this.#screens[i].output(data),
+                control: (message) => this.#control(message),
+            },
+        });
+        this.#engine = engine;
+        engine.exited.then((result) => this.#exited(result))
+            .catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`));
+        this.#meta.state = 'running';
+        this.#meta.pid = engine.pid;
+        await this.#store();
+        this.#sendLobby();
+        places.forEach((_, i) => this.#showScreen(i));
+        if (this.#isClosing)
+            this.#requestStop();
+    }
+
+    #control(message) {
+        if (message.type === 'waiting') {
+            if (this.#turnOf !== message.hero) {
+                this.#turnOf = message.hero;
+                for (const connection of this.#connections)
+                    if (connection)
+                        this.#sendTurn(connection);
+            }
+            this.#screens[message.hero].waiting(message);
+        } else if (message.type === 'error') {
+            this.#server.log(`game ${this.id}: ${message.text}`);
+        }
+    }
+
+    #requestStop() {
+        this.#isStopRequested = true;
+        this.#engine?.save();
+    }
+
+    async #exited({ code, signal, log }) {
+        this.#engine = null;
+        this.#turnOf = null;
+        const isSaved = await this.#hasSave();
+        const isCrash = code !== 0;
+        if (isCrash)
+            this.#server.log(`game ${this.id}: the engine ended with ${signal ?? code}\n${log}`);
+        this.#meta.state = isSaved ? 'saved' : 'ended';
+        delete this.#meta.pid;
+        await this.#store();
+        const isWanted = this.#isStopRequested && !this.#isClosing
+            && this.#connections.some((c) => c);
+        if (isSaved && isWanted) {
+            // someone came back while it was saving because nobody was there
+            await this.#start();
+            return;
+        }
+        this.#sendLobby();
+        this.#broadcast({ type: 'ended', state: isCrash && !isSaved ? 'crashed' : this.state });
+    }
+
+    // the server stops
+    async close() {
+        this.#isClosing = true;
+        clearTimeout(this.#graceTimer);
+        await this.#starting;
+        const engine = this.#engine;
+        if (engine) {
+            this.#requestStop();
+            await engine.exited;
+            // #exited() writes the state
+            while (this.state === 'running')
+                await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        for (const connection of this.#connections)
+            connection?.close('server stopped');
+        this.#screens.forEach((screen) => screen.close());
+        this.#screens = [];
+    }
+}

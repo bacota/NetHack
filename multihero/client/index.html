@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetHack</title>
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<p id="problem" class="error" role="alert" hidden></p>
+
+<main id="create" class="page" hidden>
+  <h1>New game</h1>
+  <form id="create-form" autocomplete="off">
+    <p>
+      <label for="password">Password for creating games</label>
+      <input id="password" type="password" required>
+    </p>
+    <p><button type="submit">Create</button></p>
+  </form>
+</main>
+
+<main id="lobby" class="page" hidden>
+  <h1>Your hero</h1>
+  <p class="hint">The address of this page is your key to the game: keep it
+    to come back later, and don't show it to anyone else.</p>
+  <form id="hero-form" autocomplete="off">
+    <p>
+      <label for="name">Name</label>
+      <input id="name" required maxlength="31" pattern="[A-Za-z0-9]+" spellcheck="false">
+      <span class="hint">letters and digits; at most 31</span>
+    </p>
+    <p class="choices">
+      <label>Role <select id="role"></select></label>
+      <label>Race <select id="race"></select></label>
+      <label>Gender <select id="gender"></select></label>
+      <label>Alignment <select id="align"></select></label>
+    </p>
+    <p>
+      <label for="options">NetHack options (optional)</label>
+      <textarea id="options" rows="3" spellcheck="false"
+        placeholder="e.g. autopickup,pickup_types:$?!/,symset:DECgraphics"></textarea>
+      <span class="hint">as in NETHACKOPTIONS, separated by commas or new
+        lines; those that concern files or the terminal aren't available</span>
+    </p>
+    <p><button type="submit">Play</button></p>
+  </form>
+  <h2>Players</h2>
+  <ul id="places"></ul>
+  <section class="notes">
+    <h2>Notes</h2>
+    <ul>
+      <li>If you close the page, the game waits for you, and is saved
+        after a while.</li>
+      <li>Some Ctrl keys belong to the browser and never reach the game
+        (Ctrl-W, Ctrl-T and Ctrl-N in most browsers); use the
+        <kbd>#</kbd> extended commands instead.</li>
+    </ul>
+  </section>
+</main>
+
+<div id="game" hidden>
+  <p id="status" role="status"></p>
+  <div id="terminal"></div>
+</div>
+
+<noscript>This game needs JavaScript.</noscript>
+</body>
+</html>

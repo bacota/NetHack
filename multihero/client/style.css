@@ -1,0 +1,101 @@
+/* pages and terminal layout; adapted from nhweb/site/style.css on "bruce" */
+:root {
+    color-scheme: dark;
+    --bg: #000;
+    --fg: #ccc;
+    --accent: #6cf;
+}
+
+html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: system-ui, sans-serif;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.page {
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: 2rem 1rem;
+}
+
+.page label {
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+.page input, .page textarea, .page select {
+    width: 100%;
+    box-sizing: border-box;
+    font: 1rem ui-monospace, monospace;
+    padding: 0.3rem;
+    background: #111;
+    color: var(--fg);
+    border: 1px solid #555;
+}
+
+.hint {
+    display: block;
+    font-size: 0.85rem;
+    color: #999;
+    margin-top: 0.25rem;
+}
+
+.error {
+    color: #f66;
+}
+
+button {
+    font: inherit;
+    padding: 0.4rem 1.2rem;
+    background: #234;
+    color: #fff;
+    border: 1px solid var(--accent);
+    cursor: pointer;
+}
+
+kbd, code {
+    font-family: ui-monospace, monospace;
+    background: #222;
+    padding: 0 0.25rem;
+}
+
+.choices {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem 1rem;
+}
+
+#problem {
+    text-align: center;
+    margin: 0;
+    padding: 0.4rem;
+}
+
+#game {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+#status {
+    flex: none;
+    margin: 0;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.9rem;
+    min-height: 1.2em;
+    background: #112;
+}
+
+#terminal {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}

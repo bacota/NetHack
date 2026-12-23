@@ -26,6 +26,9 @@ shift $((OPTIND - 1))
 top=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+# test files that run at the same time may want the same engine
+exec 9> "$out/lock"
+flock 9
 
 if [ -n "$rev" ]; then
     git -C "$top" archive "$rev" | tar -x -C "$out"

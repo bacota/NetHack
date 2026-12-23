@@ -1,0 +1,166 @@
+// Everything but the terminal: the connection to the server, the page for a
+// new game, the choice of a hero, and the line above the game.  Text messages
+// are JSON (server/host.mjs); binary ones go to and from the terminal.
+
+import { createTerminal } from './term.mjs';
+
+const RETRY_MS = 2000;
+const ASPECTS = [
+    ['role', 'roles'], ['race', 'races'], ['gender', 'genders'], ['align', 'alignments'],
+];
+
+const $ = (id) => document.getElementById(id);
+const token = location.hash.slice(1);
+let socket = null;
+let terminal = null;
+let ownPlace = null;
+let rules = null;
+let places = [];
+let isOver = false;
+
+function show(id) {
+    for (const page of ['create', 'lobby', 'game'])
+        $(page).hidden = page !== id;
+}
+
+function showProblem(text) {
+    $('problem').textContent = text;
+    $('problem').hidden = !text;
+}
+
+const send = (message) => socket.send(JSON.stringify(message));
+
+function showTerminal() {
+    show('game');
+    // its size depends on that of the visible element
+    terminal ??= createTerminal($('terminal'), (bytes) => {
+        if (socket.readyState === WebSocket.OPEN)
+            socket.send(bytes);
+    });
+    terminal.focus();
+}
+
+// the choices that go with those already made
+function updateChoices() {
+    const wanted = ASPECTS.map(([key, list]) => rules[list].indexOf($(key).value));
+    ASPECTS.forEach(([key], i) => {
+        for (const option of $(key).options) {
+            const value = option.index - 1;     // the first is "any"
+            option.disabled = value >= 0 && !rules.combinations.some((combination) =>
+                combination.every((v, j) => (j === i ? v === value
+                    : wanted[j] < 0 || v === wanted[j])));
+        }
+    });
+}
+
+function fillChoices() {
+    for (const [key, list] of ASPECTS)
+        $(key).replaceChildren(new Option('any', ''), ...rules[list].map((name) => new Option(name)));
+    updateChoices();
+}
+
+function showPlaces() {
+    $('places').replaceChildren(...places.map(({ hero, isConnected }, i) => {
+        const item = document.createElement('li');
+        const who = i === ownPlace ? 'You' : `Player ${i + 1}`;
+        const what = hero
+            ? [hero.name, hero.gender, hero.align, hero.race, hero.role].filter(Boolean).join(' ')
+            : 'no hero yet';
+        item.textContent = `${who}: ${what}${isConnected ? '' : ' (not connected)'}`;
+        return item;
+    }));
+}
+
+const onMessage = {
+    created({ tokens }) {
+        location.hash = tokens[0];      // which reloads the page
+    },
+    hello(message) {
+        ownPlace = message.place;
+        rules = message.rules;
+        isOver = false;
+        fillChoices();
+    },
+    lobby(message) {
+        places = message.places;
+        showPlaces();
+        if (message.state === 'gathering') {
+            show('lobby');
+        } else if (message.state === 'running') {
+            isOver = false;
+            showTerminal();
+        }
+    },
+    waiting({ place }) {
+        $('status').textContent = place === ownPlace ? 'Your turn'
+            : `Waiting for ${places[place]?.hero?.name ?? 'another player'}`;
+    },
+    ended({ state }) {
+        isOver = true;
+        showTerminal();
+        $('status').textContent = {
+            saved: 'The game is saved. Reload the page to go on.',
+            crashed: 'The game has crashed.',
+        }[state] ?? 'The game is over.';
+    },
+    chat() {},
+    error({ text }) {
+        showProblem(text);
+        for (const button of document.querySelectorAll('button'))
+            button.disabled = false;
+    },
+};
+
+function connect() {
+    const url = new URL('play', location.href);
+    url.protocol = url.protocol.replace('http', 'ws');
+    url.hash = '';
+    socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    socket.addEventListener('open', () => {
+        showProblem('');
+        // the server sends the whole screen
+        terminal?.reset();
+        if (token)
+            send({ type: 'join', token, client: 'terminal' });
+        else
+            show('create');
+    });
+    socket.addEventListener('message', ({ data }) => {
+        if (typeof data === 'string') {
+            const message = JSON.parse(data);
+            onMessage[message.type]?.(message);
+        } else {
+            terminal?.write(new Uint8Array(data));
+        }
+    });
+    socket.addEventListener('close', ({ reason }) => {
+        if (reason === 'replaced') {
+            showProblem('This game is open in another window. Reload the page to play here.');
+        } else if (!isOver) {
+            showProblem('The connection to the server is lost; trying again.');
+            setTimeout(connect, RETRY_MS);
+        }
+    });
+}
+
+$('create-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    showProblem('');
+    event.submitter.disabled = true;
+    send({ type: 'create', password: $('password').value, places: 1 });
+});
+$('hero-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    showProblem('');
+    send({
+        type: 'hero', name: $('name').value, options: $('options').value,
+        ...Object.fromEntries(ASPECTS.map(([key]) => [key, $(key).value])),
+    });
+});
+for (const [key] of ASPECTS)
+    $(key).addEventListener('change', updateChoices);
+window.addEventListener('hashchange', () => location.reload());
+// for the browser tests
+globalThis.multihero = { screenText: () => terminal?.text() ?? [] };
+connect();

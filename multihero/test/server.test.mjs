@@ -1,0 +1,358 @@
+// The server with real engines: creating a game, playing it, coming back to
+// it, and what happens when clients or programs misbehave.
+
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../server/host.mjs';
+import { Screen } from '../server/clients/terminal.mjs';
+import { buildEngine } from './lib/build.mjs';
+import { Client } from './lib/client.mjs';
+
+const PASSWORD = 'xyzzy';
+const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
+const VALKYRIE = { role: 'Valkyrie', race: 'human', gender: 'female', align: 'neutral' };
+
+let engineDir;
+let gamesDir;
+let server;
+const servers = new Set();
+const log = [];
+
+// every game has the same dungeon, in which nothing dangerous is near
+const ENGINE_ENV = { NH_TESTSEED: '3' };
+
+async function start(more = {}) {
+    const started = await startServer({
+        port: 0, engineDir, gamesDir, password: PASSWORD, canDebug: true,
+        engineEnv: ENGINE_ENV, log: (line) => log.push(line), ...more,
+    });
+    servers.add(started);
+    return started;
+}
+
+async function stop(running) {
+    servers.delete(running);
+    await running.close();
+}
+
+async function createGame({ on = server, ...more } = {}) {
+    const client = await Client.open(on.url);
+    client.send({ type: 'create', password: PASSWORD, ...more });
+    const { game, tokens } = await client.message('created');
+    await client.close();
+    return { game, token: tokens[0] };
+}
+
+async function join(token, on = server) {
+    const client = await Client.open(on.url);
+    client.send({ type: 'join', token, client: 'terminal' });
+    await client.message('hello');
+    return client;
+}
+
+// a game at its first command
+async function play({ on = server, name = 'Alice', options = OPTIONS, ...more } = {}) {
+    const { game, token } = await createGame({ on, ...more });
+    const client = await join(token, on);
+    client.send({ type: 'hero', name, options, ...VALKYRIE });
+    await skipMore(client);
+    return { game, token, client };
+}
+
+// past the --More-- prompts to the map
+async function skipMore(client) {
+    for (;;) {
+        await client.until(() => /T:\d+|--More/.test(client.text()), 'the map');
+        await client.quiet();
+        // it can be split at the end of a line
+        if (!/--More/.test(client.text()))
+            return;
+        client.type('\n');
+    }
+}
+
+const turn = (client) => Number(/T:(\d+)/.exec(client.text())[1]);
+const enginePid = async (game) => JSON.parse(
+    await fs.readFile(path.join(gamesDir, game, 'game.json'), 'utf8')).pid;
+const saves = (game) => fs.readdir(path.join(gamesDir, game, 'save'));
+
+async function eventually(probe, what) {
+    for (let i = 0; i < 200; i++) {
+        if (await probe())
+            return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(`timeout: ${what}`);
+}
+
+before(async () => {
+    engineDir = path.join(await buildEngine({ name: 'current' }), 'playground');
+    gamesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nhgames-'));
+    server = await start();
+});
+
+// also what failed tests have left behind
+after(async () => {
+    await Client.closeAll();
+    await Promise.all([...servers].map(stop));
+    for (const suffix of ['', '-none', '-grace', '-stop', '-kill'])
+        await fs.rm(gamesDir + suffix, { recursive: true, force: true });
+});
+
+describe('playing', { concurrency: true }, () => {
+    test('a game starts with the hero that was chosen', async () => {
+        const { client } = await play();
+        assert.match(client.text(), /Alice the Stripling .*Neutral/);
+        const before = turn(client);
+        client.type('20s');
+        await client.until(() => turn(client) >= before + 5, 'turns pass');
+        await client.close();
+    });
+
+    test('what is left to chance is filled in', async () => {
+        const { token } = await createGame();
+        const client = await join(token);
+        client.send({ type: 'hero', name: 'Bob', role: 'Samurai', options: OPTIONS });
+        await skipMore(client);
+        const { hero } = client.messages.findLast((m) => m.type === 'lobby').places[0];
+        assert.deepEqual([hero.role, hero.race, hero.align], ['Samurai', 'human', 'lawful']);
+        assert.match(client.text(), /Bob the Hatamoto .*Lawful/);
+        await client.close();
+    });
+
+    test('arrow keys follow number_pad', async () => {
+        const { client } = await play({ options: `${OPTIONS},number_pad:1`, name: 'Carol' });
+        client.type('n5s');      // a count, which only works with number_pad
+        client.type('\x1b[A');
+        client.type('\x1b[A');
+        await client.until(() => turn(client) >= 5, 'the count');
+        assert.doesNotMatch(client.text(), /Unknown command/);
+        await client.close();
+    });
+
+    test('coming back in the middle of a prompt shows the same screen', async () => {
+        const { token, client } = await play({ name: 'Dave' });
+        client.type('d');
+        await client.screen(/What do you want to drop\?/);
+        const [text, cursor] = [client.text(), client.cursor()];
+        await client.close();
+        const again = await join(token);
+        await again.screen(/What do you want to drop\?/);
+        assert.equal(again.text(), text);
+        assert.deepEqual(again.cursor(), cursor);
+        again.type('\x1b');
+        await again.screen(/Never mind/);
+        await again.close();
+    });
+
+    test('a second connection replaces the first', async () => {
+        const { token, client } = await play({ name: 'Erin' });
+        const second = await join(token);
+        assert.equal((await client.closed).reason, 'replaced');
+        await second.screen(/Erin/);
+        const before = turn(second);
+        second.type('5s');
+        await second.until(() => turn(second) > before, 'a turn');
+        await second.close();
+    });
+
+    test('S saves, and joining again goes on', async () => {
+        const { game, token, client } = await play({ name: 'Frank' });
+        client.type('10s');
+        await client.until(() => turn(client) >= 10, 'ten turns');
+        const before = turn(client);
+        client.type('Sy');
+        assert.equal((await client.message('ended')).state, 'saved');
+        assert.equal((await saves(game)).length, 1);
+        await client.close();
+        const again = await join(token);
+        await skipMore(again);
+        assert.equal(turn(again), before);
+        assert.match(again.text(), /Frank/);
+        await again.close();
+    });
+
+    test('quitting ends the game', async () => {
+        const { token, client } = await play({ name: 'Grace' });
+        client.type('#quit\n');
+        await client.screen(/Really quit/);
+        client.type('y');
+        const keys = setInterval(() => client.type('q'), 50);
+        assert.equal((await client.message('ended')).state, 'ended');
+        clearInterval(keys);
+        await client.close();
+        const again = await join(token);
+        assert.equal((await again.message('ended')).state, 'ended');
+        await again.close();
+    });
+
+    test('nothing reaches other programs or files', async () => {
+        const { client } = await play({ name: 'Heidi', options: `${OPTIONS},windowtype:curses,playmode:debug` });
+        for (const [command, answer] of [
+            ['!', /'#shell' command not available/], ['\x1a', /'#suspend' command not available/],
+            ['#saveoptions\n', /Options can't be saved/],
+        ]) {
+            client.type(command);
+            await client.screen(answer);
+        }
+        client.type('\x17');    // ^W is a wish in wizard mode
+        await client.screen(/Unavailable command|Unknown command|not available/i);
+        await client.close();
+    });
+});
+
+describe('refusals', { concurrency: true }, () => {
+    test('creating a game', async () => {
+        const client = await Client.open(server.url);
+        assert.match(await client.refused({ type: 'create' }), /password is wrong/);
+        assert.match(await client.refused({ type: 'create', password: 'plugh' }), /password is wrong/);
+        for (const places of [0, 7, 1.5, '1', null])
+            assert.match(await client.refused({ type: 'create', password: PASSWORD, places }), /places/);
+        await client.close();
+        const closed = await start({ password: undefined, gamesDir: `${gamesDir}-none` });
+        const other = await Client.open(closed.url);
+        assert.match(await other.refused({ type: 'create', password: '' }), /Nobody can create/);
+        await other.close();
+        await stop(closed);
+        await fs.rm(`${gamesDir}-none`, { recursive: true });
+    });
+
+    test('joining', async () => {
+        const client = await Client.open(server.url);
+        for (const token of [undefined, '', 'x', '0'.repeat(32), ['a']])
+            assert.match(await client.refused({ type: 'join', token, client: 'terminal' }), /no game/);
+        const { token } = await createGame();
+        assert.match(await client.refused({ type: 'join', token, client: 'tiles' }), /kind of client/);
+        await client.close();
+    });
+
+    test('choosing a hero', async () => {
+        const { token } = await createGame();
+        const client = await join(token);
+        const choose = (hero) => client.refused({ type: 'hero', name: 'Ivan', ...hero });
+        for (const name of ['', 'a b', 'x-Wiz', 'é', 'a'.repeat(32), 7, 'a\nhero 4'])
+            assert.match(await choose({ name }), /A name has/);
+        assert.match(await choose({ role: 'Samurai', race: 'elf' }), /impossible/);
+        assert.match(await choose({ role: 'Jester' }), /no role/);
+        assert.match(await choose({ options: 'x'.repeat(5000) }), /too long/);
+        assert.match(await choose({ options: 'fruit:\x1b[2J' }), /can't read/);
+        await client.close();
+    });
+
+    test('messages that make no sense do no harm', async () => {
+        const { client } = await play({ name: 'Judy' });
+        for (const message of ['', '{', 'null', '7', '[]', '{"type":"constructor"}', '{"type":{}}'])
+            assert.match(await client.refused(message), /doesn't understand/);
+        client.send({ type: 'hero', name: 'Late' });
+        assert.match((await client.message('error')).text, /already started/);
+        const before = turn(client);
+        client.type('5s');
+        await client.until(() => turn(client) > before, 'the game goes on');
+        client.send('x'.repeat(20_000));
+        assert.equal((await client.closed).code, 1009);
+    });
+
+    test('a flood of messages closes the connection', async () => {
+        const client = await Client.open(server.url);
+        for (let i = 0; i < 300; i++)
+            client.send('{}');
+        assert.equal((await client.closed).code, 1008);
+    });
+
+    test('pages of other sites can\'t connect', async () => {
+        await assert.rejects(Client.open(server.url, { origin: 'http://evil.example' }), /403/);
+        const { status } = await fetch(`${server.url}/../server/host.mjs`);
+        assert.equal(status, 404);
+    });
+});
+
+describe('interruptions', { concurrency: true }, () => {
+    test('a game that nobody watches is saved, and goes on later', async () => {
+        const dir = `${gamesDir}-grace`;
+        const quick = await start({ graceMs: 100, gamesDir: dir });
+        const { game, token, client } = await play({ on: quick, name: 'Kim' });
+        client.type('d');       // even in the middle of a prompt
+        await client.screen(/What do you want to drop/);
+        await client.close();
+        await eventually(async () => (await fs.readdir(path.join(dir, game, 'save'))).length, 'a save');
+        const again = await join(token, quick);
+        await skipMore(again);
+        assert.match(again.text(), /Kim/);
+        await again.close();
+        await stop(quick);
+        await fs.rm(dir, { recursive: true });
+    });
+
+    test('an engine that is killed is reported', async () => {
+        const { game, client } = await play({ name: 'Leo' });
+        process.kill(await enginePid(game), 'SIGKILL');
+        assert.equal((await client.message('ended')).state, 'crashed');
+        assert.match(log.join('\n'), /SIGKILL/);
+        await client.close();
+    });
+
+    test('stopping the server saves the games', async () => {
+        const dir = `${gamesDir}-stop`;
+        const first = await start({ gamesDir: dir });
+        const { token, client } = await play({ on: first, name: 'Mallory' });
+        const text = client.text();
+        await stop(first);
+        const second = await start({ gamesDir: dir });
+        const again = await join(token, second);
+        await skipMore(again);
+        assert.equal(again.text().split('\n').slice(1).join('\n'), text.split('\n').slice(1).join('\n'));
+        await again.close();
+        await stop(second);
+        await fs.rm(dir, { recursive: true });
+    });
+
+    test('when the server is killed, the engine saves the game', async () => {
+        const dir = `${gamesDir}-kill`;
+        const child = spawn(process.execPath, [
+            new URL('../server/host.mjs', import.meta.url).pathname,
+            '--engine', engineDir, '--games', dir, '--port', '0',
+        ], { env: { ...process.env, MULTIHERO_PASSWORD: PASSWORD }, stdio: ['ignore', 'pipe', 'inherit'] });
+        const url = await new Promise((resolve) => {
+            child.stdout.on('data', (data) => resolve(/http:\S+?(?=\/\s)/.exec(data)[0]));
+        });
+        const { token, client } = await play({ on: { url }, name: 'Niaj' });
+        child.kill('SIGKILL');
+        await client.closed;
+        const second = await start({ gamesDir: dir });
+        const again = await join(token, second);
+        await skipMore(again);
+        assert.match(again.text(), /Niaj/);
+        await again.close();
+        await stop(second);
+        await fs.rm(dir, { recursive: true });
+    });
+});
+
+test('keys typed ahead are dropped when the hero is attacked', () => {
+    const sent = [];
+    const screen = new Screen({ rows: 24, cols: 80, toEngine: (data) => sent.push(String(data)) });
+    const waiting = (attacked) => screen.waiting({ attacked, arrows: '8264' });
+    screen.message(Buffer.from('abc'));
+    assert.deepEqual(sent, []);
+    waiting(false);
+    waiting(false);
+    assert.deepEqual(sent, ['a', 'b']);
+    waiting(true);
+    assert.deepEqual(sent, ['a', 'b']);
+    screen.message(Buffer.from('\x1b[D'));
+    screen.message(Buffer.from('\x1bOA'));
+    waiting(false);
+    assert.deepEqual(sent, ['a', 'b', '4', '8']);
+    screen.close();
+});
+
+test('no engine is left behind', { skip: process.platform !== 'linux' }, async () => {
+    await Client.closeAll();
+    await Promise.all([...servers].map(stop));
+    const running = execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' });
+    assert.equal(running.includes(path.basename(gamesDir)), false);
+});
