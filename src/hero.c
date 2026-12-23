@@ -183,6 +183,7 @@ struct hero {
     boolean is_gone;        /* their body has been dealt with too */
     int how;                /* DIED and so on */
     char epitaph[BUFSZ];
+    uchar vanquished[NUMMONS]; /* only used if there are several heroes */
     boolean is_aside;       /* not on any level, see hero_set_aside() */
     long aside_since;       /* svm.moves */
     coordxy aside_x, aside_y; /* where they will be back */
@@ -1624,6 +1625,27 @@ heroes_move_with(struct monst *mtmp)
     }
 }
 
+/* a monster has another shape now, in which it may be unable to go on holding
+   parked heroes, or having them inside */
+void
+heroes_held_by_newcham(
+    struct monst *mtmp,
+    struct permonst *olddata,
+    const char *oldname)
+{
+    struct hero_visit visit;
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        if (i == gh.active_hero || !is_hero_here(i) || is_hero_afloat(i)
+            || HERO(i, struct you, u).ustuck != mtmp)
+            continue;
+        hero_visit(&visit, i);
+        (void) newcham_holder(mtmp, olddata, oldname);
+        hero_visit_end(&visit);
+    }
+}
+
 /* a bubble has carried a parked hero, whose proxy isn't on the map now, to
    another place */
 void
@@ -1818,6 +1840,8 @@ choose_hero(struct monst *mtmp)
         && is_hero_present(EDOG(mtmp)->owner)
         && is_hero_here(EDOG(mtmp)->owner))
         return EDOG(mtmp)->owner;
+    if (mtmp->isshk && (i = shop_customer(mtmp)) >= 0)
+        return i;
     /* the nearest one it can see, otherwise the nearest */
     for (i = 0; i < gh.nheroes; ++i) {
         struct you *you = &HERO(i, struct you, u);
@@ -1951,6 +1975,7 @@ hero_switch(int i)
         awake = level_unpark(ledger_no(&dest));
     proxy_remove(&heroes[i]);
     hero_unpark(&heroes[i]);
+    shops_switch_hero();
     if (!awake) {
         /* the hero is back after they were set aside, or the game is being
            restored; getlev() needs to know who is there */
@@ -2292,8 +2317,29 @@ heroes_detect(int mclass)
             map_monst(&heroes[i].proxy, TRUE);
 }
 
-/* the active hero has wiped out a kind of creature; other heroes may have
-   been of that kind */
+/* a monster has died in the active hero's turn, or in its own turn while it
+   was concerned with that hero */
+void
+hero_vanquished(int mndx)
+{
+    uchar *count = &heroes[gh.active_hero].vanquished[mndx];
+
+    if (*count < 255)
+        ++*count;
+}
+
+/* how many monsters of a type have died, as far as the active hero is
+   concerned.  svm.mvitals[].died is about the whole game. */
+int
+num_vanquished(int mndx)
+{
+    return (gh.nheroes > 1) ? heroes[gh.active_hero].vanquished[mndx]
+                            : svm.mvitals[mndx].died;
+}
+
+/* The active hero has wiped out a kind of creature.  There may have been some
+   on the levels where others are, eggs in their packs, and they may have been
+   of that kind themselves. */
 void
 heroes_genocided(void)
 {
@@ -2304,7 +2350,9 @@ heroes_genocided(void)
         if (i == was_active || !is_hero_present(i))
             continue;
         hero_visit(&visit, i);
+        kill_genocided_monsters();
         hero_genocided();
+        update_inventory();
         hero_visit_end(&visit);
     }
 }
@@ -2575,6 +2623,8 @@ hero_extra_get(struct hero_extra *extra)
     extra->aside_since = hero->aside_since;
     extra->aside_x = hero->aside_x;
     extra->aside_y = hero->aside_y;
+    (void) memcpy((genericptr_t) extra->vanquished,
+                  (genericptr_t) hero->vanquished, sizeof extra->vanquished);
     extra->m_id = gy.youmonst.m_id;
     if (uball && uball->where == OBJ_FLOOR)
         extra->ball_id = uball->o_id;
@@ -2611,6 +2661,9 @@ hero_extra_put(const struct hero_extra *extra)
     hero->aside_since = extra->aside_since;
     hero->aside_x = extra->aside_x;
     hero->aside_y = extra->aside_y;
+    (void) memcpy((genericptr_t) hero->vanquished,
+                  (const genericptr_t) extra->vanquished,
+                  sizeof hero->vanquished);
     hero->ball_id = extra->ball_id;
     hero->chain_id = extra->chain_id;
     gy.youmonst.m_id = extra->m_id;

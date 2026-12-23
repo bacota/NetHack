@@ -368,7 +368,16 @@ restmon(NHFILE *nhfp, struct monst *mtmp)
         Sfi_int(nhfp, &buflen, "monst-eshk_length");
         if (buflen > 0) {
             neweshk(mtmp);
-            Sfi_eshk(nhfp, ESHK(mtmp), "monst-eshk");
+            Sfi_eshk(nhfp, mtmp->mextra->eshk, "monst-eshk");
+            Sfi_int(nhfp, &buflen, "monst-accounts");
+            for ( ; buflen > 0; --buflen) {
+                struct shop_account *account
+                    = (struct shop_account *) alloc(sizeof *account);
+
+                Sfi_eshk(nhfp, &account->eshk, "monst-account");
+                account->next = mtmp->mextra->accounts;
+                mtmp->mextra->accounts = account;
+            }
         }
         /* emin - minion */
         Sfi_int(nhfp, &buflen, "monst-emin_length");
@@ -584,6 +593,8 @@ rest_text(NHFILE *nhfp, char *buf)
 staticfn void
 rest_hero_extra(NHFILE *nhfp, struct hero_extra *extra)
 {
+    int i;
+
     Sfi_boolean(nhfp, &extra->is_gone, "hero-is_gone");
     Sfi_boolean(nhfp, &extra->is_aside, "hero-is_aside");
     Sfi_long(nhfp, &extra->aside_since, "hero-aside_since");
@@ -602,6 +613,8 @@ rest_hero_extra(NHFILE *nhfp, struct hero_extra *extra)
     Sfi_unsigned(nhfp, &extra->stealoid, "hero-stealoid");
     Sfi_unsigned(nhfp, &extra->stealmid, "hero-stealmid");
     Sfi_short(nhfp, &extra->corpsenm_digested, "hero-corpsenm_digested");
+    for (i = 0; i < NUMMONS; ++i)
+        Sfi_uchar(nhfp, &extra->vanquished[i], "hero-vanquished");
 }
 
 staticfn void
@@ -1763,7 +1776,7 @@ restore_gamelog(NHFILE *nhfp)
         msg[slen] = '\0';
         Sfi_gamelog_line(nhfp, &tmp, "gamelog-gamelog_line");
 #ifndef SFCTOOL
-        gamelog_add(tmp.flags, tmp.turn, msg);
+        gamelog_add(tmp.flags, tmp.turn, tmp.hero, msg);
 #endif  /* !SFCTOOL */
     }
 }

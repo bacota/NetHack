@@ -556,13 +556,20 @@ nameshk(struct monst *shk, const char *const *nlp)
 void
 neweshk(struct monst *mtmp)
 {
+    struct eshk *eshk;
+
     if (!mtmp->mextra)
         mtmp->mextra = newmextra();
-    if (!ESHK(mtmp))
-        ESHK(mtmp) = (struct eshk *) alloc(sizeof(struct eshk));
-    (void) memset((genericptr_t) ESHK(mtmp), 0, sizeof(struct eshk));
-    ESHK(mtmp)->parentmid = mtmp->m_id;
-    ESHK(mtmp)->bill_p = (struct bill_x *) 0;
+    /* ESHK() can't be used before there is an account */
+    eshk = mtmp->mextra->eshk;
+    if (!eshk)
+        eshk = mtmp->mextra->eshk
+            = (struct eshk *) alloc(sizeof(struct eshk));
+    (void) memset((genericptr_t) eshk, 0, sizeof(struct eshk));
+    free_shop_accounts(mtmp->mextra);
+    eshk->hero = gh.active_hero;
+    eshk->parentmid = mtmp->m_id;
+    eshk->bill_p = (struct bill_x *) 0;
 }
 
 void
@@ -571,6 +578,7 @@ free_eshk(struct monst *mtmp)
     if (mtmp->mextra && ESHK(mtmp)) {
         free((genericptr_t) ESHK(mtmp));
         ESHK(mtmp) = (struct eshk *) 0;
+        free_shop_accounts(mtmp->mextra);
     }
     mtmp->isshk = 0;
 }

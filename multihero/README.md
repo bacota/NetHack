@@ -1,11 +1,9 @@
 # NetHack for several players
 
 A server that runs NetHack games and a client for the browser. The design is
-in `DEVEL/multihero-plan.md`; it is being built in stages.
+in `DEVEL/multihero-plan.md`.
 
-A game has one to six heroes, each played in a browser of their own. **With
-more than one, it is not finished yet**: shops don't know yet that
-there are several heroes.
+A game has one to six heroes, each played in a browser of their own.
 
 Heroes can go their own ways, and are all in the same turn wherever they are.
 They can attack each other; the game asks first, unless the `confirm` option is
@@ -77,6 +75,9 @@ and `NH_TESTSEEDS` says how many.
 | `heroes` | games with several heroes, fuzzed and played by scripted clients |
 | `scenes` | what heroes do to each other, played by script in wizard mode |
 | `levels` | heroes on different levels, likewise |
+| `quests` | a quest for every role: large games, each hero through their own portal and back |
+| `shops` | heroes in the same shop, by script |
+| `shared` | genocide, and who killed what |
 | `saving` | saving and going on, fuzzed and by script; a game that is restored and saved again is the same |
 | `several` | the server with several players: votes, absent players, time limits, crashes |
 | `browser/` | the client in Chromium |

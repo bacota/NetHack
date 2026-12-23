@@ -24,7 +24,8 @@ const PASSWORD = 'xyzzy';
 let build;
 before(async () => { build = await buildEngine({ name: 'current' }); });
 
-// travel: they often change levels; 'planes': also to the Planes
+// travel: they often change levels; 'planes': also to the Planes; 'shops': they
+// visit the shops of Minetown
 async function fuzz({ heroes, seed, turns, areMortal = false, travel }) {
     const dir = await makePlayground(build);
     try {
@@ -59,7 +60,7 @@ describe('fuzzing', { concurrency: Math.max(2, os.availableParallelism() - 2) },
             assert.ok(deaths > 0, 'nobody has died');
         });
 
-    for (const travel of ['dungeon', 'planes'])
+    for (const travel of ['dungeon', 'planes', 'shops'])
         for (const heroes of [2, 3, 6])
             for (let seed = 201; seed <= 200 + SEEDS; seed++)
                 test(`${heroes} heroes who travel (${travel}), seed ${seed}, ${TURNS} turns`, async () => {

@@ -132,10 +132,336 @@ staticfn void deserted_shop(char *);
 staticfn boolean special_stock(struct obj *, struct monst *, boolean);
 staticfn const char *cad(boolean);
 
+staticfn void copy_account(struct eshk *, const struct eshk *) NONNULLPTRS;
+staticfn void fix_bill_p(struct eshk *) NONNULLPTRS;
+staticfn void new_shop_account(struct monst *, struct eshk *) NONNULLPTRS;
+staticfn struct eshk *next_account(struct monst *, struct shop_account **)
+                                                                  NONNULLPTRS;
+staticfn struct bill_x *others_bill(struct obj *, struct monst *, int *)
+                                                                 NONNULLARG1;
+staticfn void change_prices(struct eshk *, boolean) NONNULLPTRS;
+staticfn void close_accounts(struct monst *) NONNULLPTRS;
+staticfn boolean have_others_debts(struct monst *) NONNULLPTRS;
+
 /*
         invariants: obj->unpaid iff onbill(obj) [unless bp->useup]
                     obj->quan <= bp->bquan
  */
+
+/*
+ * Every hero has an account with a shopkeeper: a bill, credit, debts, and
+ * what the shopkeeper thinks of them as a customer.  The one of the active
+ * hero is in the shopkeeper's 'struct eshk', where all of the code expects
+ * it, and the others are on mextra->accounts.  They change places when the
+ * shopkeeper is looked at by ESHK().  Everything else is the same for all
+ * customers: whether the shopkeeper is angry and how much has been stolen.
+ */
+
+/* copy what is about a customer */
+staticfn void
+copy_account(struct eshk *to, const struct eshk *from)
+{
+    to->hero = from->hero;
+    to->credit = from->credit;
+    to->debit = from->debit;
+    to->loan = from->loan;
+    to->following = from->following;
+    to->visitct = from->visitct;
+    (void) memcpy((genericptr_t) to->customer,
+                  (const genericptr_t) from->customer, sizeof to->customer);
+    to->billct = from->billct;
+    (void) memcpy((genericptr_t) to->bill, (const genericptr_t) from->bill,
+                  from->billct * sizeof (struct bill_x));
+}
+
+void
+free_shop_accounts(struct mextra *mextra)
+{
+    struct shop_account *account;
+
+    while ((account = mextra->accounts) != 0) {
+        mextra->accounts = account->next;
+        free((genericptr_t) account);
+    }
+}
+
+/* the bill may have been made unusable when somebody else came in */
+staticfn void
+fix_bill_p(struct eshk *eshk)
+{
+    if (eshk->billct)
+        eshk->bill_p = &eshk->bill[0];
+}
+
+/* keep the account of another hero */
+staticfn void
+new_shop_account(struct monst *shkp, struct eshk *eshk)
+{
+    struct shop_account *account
+        = (struct shop_account *) alloc(sizeof *account);
+
+    (void) memset((genericptr_t) account, 0, sizeof *account);
+    copy_account(&account->eshk, eshk);
+    account->next = shkp->mextra->accounts;
+    shkp->mextra->accounts = account;
+}
+
+/* used by ESHK(): make the account of the active hero the current one */
+struct eshk **
+eshk_of(struct monst *shkp)
+{
+    struct eshk *eshk = shkp->mextra->eshk;
+    struct shop_account *account, **prev;
+
+    if (!eshk || eshk->hero == gh.active_hero)
+        return &shkp->mextra->eshk;
+
+    if (is_hero_playing(eshk->hero)
+        && (eshk->credit || eshk->debit || eshk->loan || eshk->following
+            || eshk->visitct || eshk->customer[0] || eshk->billct))
+        new_shop_account(shkp, eshk);
+
+    for (prev = &shkp->mextra->accounts; (account = *prev) != 0;
+         prev = &account->next)
+        if (account->eshk.hero == gh.active_hero)
+            break;
+    if (account) {
+        copy_account(eshk, &account->eshk);
+        *prev = account->next;
+        free((genericptr_t) account);
+        fix_bill_p(eshk);
+    } else {
+        eshk->hero = gh.active_hero;
+        eshk->credit = eshk->debit = eshk->loan = 0L;
+        eshk->following = FALSE;
+        eshk->visitct = eshk->billct = 0;
+        eshk->customer[0] = '\0';
+    }
+    return &shkp->mextra->eshk;
+}
+
+/* another hero has become active: pointers to a shopkeeper's data that
+   somebody has got from ESHK() are about the same hero again when that one
+   is back */
+void
+shops_switch_hero(void)
+{
+    struct monst *mtmp;
+
+    for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)
+        if (mtmp->isshk && has_eshk(mtmp))
+            (void) eshk_of(mtmp);
+}
+
+/* the accounts of the heroes who aren't active; *account is Null at first */
+staticfn struct eshk *
+next_account(struct monst *shkp, struct shop_account **account)
+{
+    (void) ESHK(shkp); /* so that the active hero's isn't there */
+    *account = *account ? (*account)->next : shkp->mextra->accounts;
+    return *account ? &(*account)->eshk : (struct eshk *) 0;
+}
+
+/* the hero on the level that a shopkeeper cares about most, or -1 if there is
+   none: one who is followed, or else one who has something to pay */
+int
+shop_customer(struct monst *shkp)
+{
+    struct shop_account *account = 0;
+    struct eshk *eshk = ESHK(shkp);
+    int rank, dist, best = -1, best_rank = 0, best_dist = 0;
+
+    if (ANGRY(shkp))
+        return -1;
+    for ( ; eshk; eshk = next_account(shkp, &account)) {
+        struct you *you;
+
+        rank = eshk->following ? 2 : (eshk->billct || eshk->debit) ? 1 : 0;
+        if (!rank || rank < best_rank || !is_hero_present(eshk->hero)
+            || !is_hero_here(eshk->hero))
+            continue;
+        you = &HERO(eshk->hero, struct you, u);
+        dist = dist2(shkp->mx, shkp->my, you->ux, you->uy);
+        if (rank > best_rank || dist < best_dist)
+            best = eshk->hero, best_rank = rank, best_dist = dist;
+    }
+    return best;
+}
+
+/* the entry for an object on the bill of somebody else than the active hero;
+   shkp: Null for any shopkeeper */
+staticfn struct bill_x *
+others_bill(struct obj *obj, struct monst *shkp, int *hero)
+{
+    struct shop_account *account;
+    struct monst *mtmp;
+    struct eshk *eshk;
+    int i;
+
+    if (gh.nheroes == 1 || (!obj->unpaid && obj->where != OBJ_ONBILL))
+        return (struct bill_x *) 0;
+    for (mtmp = shkp ? shkp : fmon; mtmp;
+         mtmp = shkp ? (struct monst *) 0 : mtmp->nmon) {
+        if (DEADMONSTER(mtmp) || !mtmp->isshk)
+            continue;
+        account = (struct shop_account *) 0;
+        while ((eshk = next_account(mtmp, &account)) != 0)
+            for (i = 0; i < eshk->billct; ++i)
+                if (eshk->bill[i].bo_id == obj->o_id) {
+                    if (hero)
+                        *hero = eshk->hero;
+                    return &eshk->bill[i];
+                }
+    }
+    return (struct bill_x *) 0;
+}
+
+/* is an object on the bill of any hero? */
+boolean
+is_on_shop_bill(struct obj *obj, struct monst *shkp)
+{
+    return (boolean) (onbill(obj, shkp, TRUE) != 0
+                      || (shkp && others_bill(obj, shkp, (int *) 0) != 0));
+}
+
+/* the same, whoever the shopkeeper is */
+boolean
+is_on_a_bill(struct obj *obj)
+{
+    struct monst *shkp;
+
+    for (shkp = next_shkp(fmon, FALSE); shkp;
+         shkp = next_shkp(shkp->nmon, FALSE))
+        if (is_on_shop_bill(obj, shkp))
+            return TRUE;
+    return FALSE;
+}
+
+/* The active hero takes, changes or destroys something that may be on the
+   bill of another one.  If it is, it stays there as if that one had used it
+   up, and the shopkeeper has no other claim to it.  Returns whether it was. */
+boolean
+is_charged_to_other(struct obj *obj, boolean verbosely)
+{
+    struct hero_visit visit;
+    struct obj *otmp;
+    struct bill_x *bp;
+    int hero;
+    boolean result = FALSE;
+
+    if (gh.nheroes == 1)
+        return FALSE;
+    for (otmp = obj->cobj; otmp; otmp = otmp->nobj)
+        if (is_charged_to_other(otmp, verbosely))
+            result = TRUE;
+    if (!obj->unpaid || obj->where == OBJ_ONBILL
+        || (bp = others_bill(obj, (struct monst *) 0, &hero)) == 0)
+        return result;
+
+    otmp = newobj();
+    *otmp = *obj;
+    otmp->oextra = (struct oextra *) 0;
+    otmp->nobj = otmp->nexthere = otmp->cobj = (struct obj *) 0;
+    otmp->where = OBJ_FREE;
+    otmp->o_id = next_ident();
+    otmp->timed = 0;
+    otmp->lamplit = 0;
+    otmp->owornmask = 0L;
+    copy_oextra(otmp, obj);
+    if (has_omid(otmp) && !otmp->globby)
+        free_omid(otmp); /* only one association with m_id */
+    otmp->quan = bp->bquan;
+    bp->bo_id = otmp->o_id;
+    bp->useup = TRUE;
+    add_to_billobjs(otmp);
+    obj->unpaid = 0;
+    if (verbosely && is_hero_here(hero) && is_hero_present(hero)) {
+        hero_visit(&visit, hero);
+        pline("%s still on your bill.", Yobjnam2(otmp, "are"));
+        hero_visit_end(&visit);
+    }
+    return TRUE;
+}
+
+/* a surcharge for an angry shopkeeper, or the end of it */
+staticfn void
+change_prices(struct eshk *eshk, boolean is_surcharge)
+{
+    int i;
+
+    for (i = 0; i < eshk->billct; ++i) {
+        struct bill_x *bp = &eshk->bill[i];
+
+        if (is_surcharge)
+            bp->price += (bp->price + 2L) / 3L;
+        else
+            bp->price -= (bp->price + 3L) / 4L; /* undo 33% increase */
+    }
+}
+
+/* the shopkeeper is gone, so that none of the other heroes owes anything any
+   more */
+staticfn void
+close_accounts(struct monst *shkp)
+{
+    struct shop_account *account = 0;
+    struct eshk *eshk;
+    struct obj *obj;
+    char *p;
+    int i;
+
+    while ((eshk = next_account(shkp, &account)) != 0) {
+        for (i = 0; i < eshk->billct; ++i) {
+            obj = bp_to_obj(&eshk->bill[i]);
+            if (obj && eshk->bill[i].useup) {
+                obj_extract_self(obj);
+                dealloc_obj(obj);
+            } else if (obj) {
+                obj->unpaid = 0;
+            }
+        }
+        /* they aren't in anybody's shop now */
+        if (is_hero_here(eshk->hero)
+            && (p = strchr(HERO(eshk->hero, struct you, u).ushops,
+                           ESHK(shkp)->shoproom)) != 0)
+            (void) memmove((genericptr_t) p, (genericptr_t) (p + 1),
+                           strlen(p));
+        eshk->billct = 0;
+        eshk->credit = eshk->debit = eshk->loan = 0L;
+        eshk->following = FALSE;
+    }
+}
+
+/* The shopkeeper is about to leave the level, and in a game with one hero that
+   means that the hero does too, or has got rid of the shopkeeper.  Here
+   somebody may still be in the shop: they can keep what they have. */
+void
+shop_closes(struct monst *shkp)
+{
+    struct eshk *eshk;
+    long credit;
+
+    if (gh.nheroes == 1 || !on_level(&ESHK(shkp)->shoplevel, &u.uz))
+        return;
+    eshk = ESHK(shkp);
+    credit = eshk->credit;
+    setpaid(shkp);
+    eshk->credit = credit;
+    close_accounts(shkp);
+}
+
+/* does anybody but the active hero have something to pay? */
+staticfn boolean
+have_others_debts(struct monst *shkp)
+{
+    struct shop_account *account = 0;
+    struct eshk *eshk;
+
+    while ((eshk = next_account(shkp, &account)) != 0)
+        if ((eshk->billct || eshk->debit) && is_hero_here(eshk->hero))
+            return TRUE;
+    return FALSE;
+}
 
 static const char *const angrytexts[] = {
     "quite upset", "ticked off", "furious"
@@ -275,6 +601,7 @@ shkgone(struct monst *mtmp)
             eshk->bill_p = (struct bill_x *) 0;
             remove_ushop(eshk->shoproom);
         }
+        close_accounts(mtmp);
     }
 }
 
@@ -299,6 +626,11 @@ replshk(struct monst *mtmp, struct monst *mtmp2)
 void
 restshk(struct monst *shkp, boolean ghostly)
 {
+    if (ghostly) {
+        /* the heroes are those of the game that has left the bones */
+        free_shop_accounts(shkp->mextra);
+        shkp->mextra->eshk->hero = gh.active_hero;
+    }
     if (u.uz.dlevel) {
         struct eshk *eshkp = ESHK(shkp);
 
@@ -409,7 +741,7 @@ clear_no_charge_pets(struct monst *shkp)
 void
 setpaid(struct monst *shkp)
 {
-    struct obj *obj;
+    struct obj *obj, *nextobj;
     struct monst *mtmp;
 
     clear_unpaid(shkp, gi.invent);
@@ -431,7 +763,10 @@ setpaid(struct monst *shkp)
     clear_no_charge(shkp, fobj);
     clear_no_charge(shkp, svl.level.buriedobjlist);
 
-    while ((obj = gb.billobjs) != 0) {
+    for (obj = gb.billobjs; obj; obj = nextobj) {
+        nextobj = obj->nobj;
+        if (others_bill(obj, (struct monst *) 0, (int *) 0))
+            continue;
         obj_extract_self(obj);
         dealloc_obj(obj);
     }
@@ -602,8 +937,10 @@ u_left_shop(char *leavestring, boolean newlev)
         return;
 
     shkp = shop_keeper(*leavestring ? *leavestring : *u.ushops0);
-    if (!shkp || !inhishop(shkp))
-        return; /* shk died, teleported, changed levels... */
+    /* shk died, teleported, changed levels...; with several heroes, being
+       busy with one of them doesn't make it right for the others to leave */
+    if (!shkp || (!inhishop(shkp) && gh.nheroes == 1))
+        return;
 
     eshkp = ESHK(shkp);
     if (!eshkp->billct && !eshkp->debit) /* bill is settled */
@@ -800,7 +1137,9 @@ u_entered_shop(char *enterstring)
         eshkp->visitct = 0;
         eshkp->following = 0;
         (void) strncpy(eshkp->customer, svp.plname, PL_NSIZ);
-        pacify_shk(shkp, TRUE);
+        /* somebody else in this game may be the reason for the anger */
+        if (!shkp->mextra->accounts)
+            pacify_shk(shkp, TRUE);
     }
 
     if (muteshk(shkp) || eshkp->following)
@@ -983,7 +1322,10 @@ same_price(struct obj *obj1, struct obj *obj2)
                 break;
     }
 
-    if (!bp1 || !bp2)
+    if ((!bp1 && others_bill(obj1, (struct monst *) 0, (int *) 0))
+        || (!bp2 && others_bill(obj2, (struct monst *) 0, (int *) 0)))
+        ; /* not mergeable; each belongs on the bill of whoever took it */
+    else if (!bp1 || !bp2)
         impossible("same_price: object wasn't on any bill!");
     else
         are_mergable = (shkp1 == shkp2 && bp1->price == bp2->price);
@@ -1126,6 +1468,11 @@ find_objowner(
              shkp = next_shkp(shkp->nmon, TRUE))
             if (onshopbill(obj, shkp, TRUE))
                 return shkp;
+        /* or by somebody else; withbill is about the active hero */
+        for (shkp = next_shkp(fmon, FALSE); shkp;
+             shkp = next_shkp(shkp->nmon, FALSE))
+            if (is_on_shop_bill(obj, shkp))
+                return shkp;
     } else {
         char *roomindx, *where = in_rooms(x, y, SHOPBASE);
 
@@ -1135,7 +1482,7 @@ find_objowner(
            fallback to the first shk if obj isn't on the relevant bill(s) */
         for (roomindx = where; *roomindx; ++roomindx)
             if ((shkp = shop_keeper(*roomindx)) != 0) {
-                if (onshopbill(obj, shkp, TRUE))
+                if (is_on_shop_bill(obj, shkp))
                     return shkp;
                 if (!deflt_shkp)
                     deflt_shkp = shkp;
@@ -1178,7 +1525,8 @@ onbill(struct obj *obj, struct monst *shkp, boolean silent)
             }
         }
     }
-    if (obj->unpaid && !silent)
+    if (obj->unpaid && !silent
+        && !others_bill(obj, (struct monst *) 0, (int *) 0))
         impossible("onbill: unpaid obj %s?",
                    !shkp ? "without shopkeeper" : "not on shk's bill");
     return (struct bill_x *) 0;
@@ -1220,8 +1568,10 @@ obfree(struct obj *obj, struct obj *merge)
     struct bill_x *bpm;
     struct monst *shkp;
 
-    if (gh.nheroes > 1)
+    if (gh.nheroes > 1) {
         heroes_forget_obj(obj);
+        (void) is_charged_to_other(obj, FALSE);
+    }
     if (obj->otyp == LEASH && obj->leashmon)
         o_unleash(obj);
     if (obj->oclass == FOOD_CLASS)
@@ -1375,17 +1725,20 @@ angry_shk_exists(void)
 staticfn void
 pacify_shk(struct monst *shkp, boolean clear_surcharge)
 {
-    NOTANGRY(shkp) = TRUE; /* make peaceful */
-    if (clear_surcharge && ESHK(shkp)->surcharge) {
-        struct bill_x *bp = ESHK(shkp)->bill_p;
-        int ct = ESHK(shkp)->billct;
+    struct shop_account *others = 0;
+    struct eshk *other;
 
-        ESHK(shkp)->surcharge = FALSE;
-        while (ct-- > 0) {
-            long reduction = (bp->price + 3L) / 4L;
-            bp->price -= reduction; /* undo 33% increase */
-            bp++;
-        }
+    NOTANGRY(shkp) = TRUE; /* make peaceful */
+    /* whoever has made up for a theft, the thief isn't followed any more */
+    while ((other = next_account(shkp, &others)) != 0)
+        other->following = FALSE;
+    if (clear_surcharge && ESHK(shkp)->surcharge) {
+        struct shop_account *account = 0;
+        struct eshk *eshk = ESHK(shkp);
+
+        eshk->surcharge = FALSE;
+        for ( ; eshk; eshk = next_account(shkp, &account))
+            change_prices(eshk, FALSE);
     }
 }
 
@@ -1395,16 +1748,12 @@ rile_shk(struct monst *shkp)
 {
     NOTANGRY(shkp) = FALSE; /* make angry */
     if (!ESHK(shkp)->surcharge) {
-        long surcharge;
-        struct bill_x *bp = ESHK(shkp)->bill_p;
-        int ct = ESHK(shkp)->billct;
+        struct shop_account *account = 0;
+        struct eshk *eshk = ESHK(shkp);
 
-        ESHK(shkp)->surcharge = TRUE;
-        while (ct-- > 0) {
-            surcharge = (bp->price + 2L) / 3L;
-            bp->price += surcharge;
-            bp++;
-        }
+        eshk->surcharge = TRUE;
+        for ( ; eshk; eshk = next_account(shkp, &account))
+            change_prices(eshk, TRUE);
     }
 }
 
@@ -3340,6 +3689,13 @@ unpaid_cost(
         }
     }
 
+    if (!bp && (bp = others_bill(unp_obj, (struct monst *) 0, (int *) 0))) {
+        /* somebody else will have to pay for it */
+        amt = bp->price;
+        if (cost_type != COST_SINGLEOBJ)
+            amt *= unp_obj->quan;
+        return amt;
+    }
     /* onbill() gave no message if unexpected problem occurred */
     if (!shkp || (unp_obj->unpaid && !bp))
         impossible("unpaid_cost: object wasn't on any bill.");
@@ -3547,6 +3903,8 @@ addtobill(
     int contentscount;
     boolean container;
 
+    if (is_charged_to_other(obj, TRUE))
+        return;
     if (!billable(&shkp, obj, *u.ushops, TRUE))
         return;
 
@@ -3676,6 +4034,10 @@ splitbill(struct obj *obj, struct obj *otmp)
     long tmp;
     struct monst *shkp = shop_keeper(*u.ushops);
 
+    if (is_charged_to_other(obj, FALSE)) {
+        otmp->unpaid = 0;
+        return;
+    }
     if (!shkp || !inhishop(shkp)) {
         impossible("splitbill: no resident shopkeeper??");
         return;
@@ -3745,6 +4107,7 @@ subfrombill(struct obj *obj, struct monst *shkp)
 {
     struct obj *otmp;
 
+    (void) is_charged_to_other(obj, FALSE);
     sub_one_frombill(obj, shkp);
 
     if (Has_contents(obj))
@@ -3815,6 +4178,8 @@ stolen_value(
     boolean was_unpaid;
     long c_count = 0L, u_count = 0L;
 
+    if (is_charged_to_other(obj, FALSE))
+        return 0L;
     if ((shkp = find_objowner(obj, x, y)) != (struct monst *) 0) {
         roomno = ESHK(shkp)->shoproom;
     } else {
@@ -5061,7 +5426,9 @@ after_shk_move(struct monst *shkp)
 boolean
 is_fshk(struct monst *mtmp)
 {
-    return (boolean) (mtmp->isshk && ESHK(mtmp)->following);
+    /* a thief isn't worth losing the other customers */
+    return (boolean) (mtmp->isshk && ESHK(mtmp)->following
+                      && (gh.nheroes == 1 || !have_others_debts(mtmp)));
 }
 
 /* You are digging in the shop. */
@@ -6052,6 +6419,8 @@ globby_bill_fixup(struct obj *obj_absorber, struct obj *obj_absorbed)
 
     if (!obj_absorber->globby)
         impossible("globby_bill_fixup called for non-globby object");
+    (void) is_charged_to_other(obj_absorber, FALSE);
+    (void) is_charged_to_other(obj_absorbed, FALSE);
 
     if (floor_absorber) {
         x = obj_absorber->ox, y = obj_absorber->oy;

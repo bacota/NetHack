@@ -37,6 +37,7 @@ staticfn boolean can_some_hero_move(boolean);
 staticfn boolean level_monsters_phase(int);
 staticfn void heroes_round(void);
 #ifdef NH_TESTSEED
+staticfn void testseed_go_shopping(void);
 staticfn void testseed_travel(void);
 #endif
 staticfn void hero_reroll(void);
@@ -568,9 +569,63 @@ level_monsters_phase(int ledger)
 }
 
 #ifdef NH_TESTSEED
+/* put the active hero into some shop, or take them out of it */
+staticfn void
+testseed_go_shopping(void)
+{
+    s_level *town = find_level("minetn");
+    struct mkroom *sroom;
+    struct obj *otmp;
+    coordxy x, y;
+    d_level dest;
+    int i;
+
+    if (!town || u.uswallow || u.ustuck)
+        return;
+    dest = town->dlevel;
+    if (!on_level(&dest, &u.uz) || !rn2(50)) {
+        if (on_level(&dest, &u.uz))
+            ++dest.dlevel;
+        schedule_goto(&dest, UTOTYPE_NONE, (char *) 0, (char *) 0);
+    } else if (svn.nroom + gn.nsubroom > 0) {
+        i = rn2(svn.nroom + gn.nsubroom);
+        sroom = (i < svn.nroom) ? &svr.rooms[i] : &gs.subrooms[i - svn.nroom];
+        x = sroom->lx + rn2(sroom->hx - sroom->lx + 1);
+        y = sroom->ly + rn2(sroom->hy - sroom->ly + 1);
+        if (sroom->rtype >= SHOPBASE && sroom->resident && !rn2(3)) {
+            x = ESHK(sroom->resident)->shd.x;
+            y = ESHK(sroom->resident)->shd.y;
+        }
+        if (sroom->rtype >= SHOPBASE && goodpos(x, y, &gy.youmonst, 0)) {
+            if (!money_cnt(gi.invent)) {
+                otmp = mksobj(GOLD_PIECE, FALSE, FALSE);
+                otmp->quan = 1000L;
+                otmp->owt = weight(otmp);
+                (void) addinv(otmp);
+            }
+            teleds(x, y, TELEDS_NO_FLAGS);
+            if (!u_at(x, y) || is_hero_leaving() || u.utotype)
+                return;
+            /* take what is there, or leave something unpaid in the door for
+               somebody else to take */
+            otmp = svl.level.objects[x][y];
+            if (otmp && otmp->otyp != BOULDER) {
+                (void) pickup_object(otmp, otmp->quan, FALSE);
+            } else if (IS_DOOR(levl[x][y].typ)) {
+                for (otmp = gi.invent; otmp; otmp = otmp->nobj)
+                    if (otmp->unpaid && !otmp->owornmask) {
+                        dropx(otmp);
+                        break;
+                    }
+            }
+        }
+    }
+}
+
 /* the fuzzer rarely gets heroes to split up; with NH_TESTLEVELS they change
    levels every hundred turns or so, half of the time to where another one
-   is; with NH_TESTLEVELS=planes they also go to the Planes */
+   is; with NH_TESTLEVELS=planes they also go to the Planes, and with
+   NH_TESTLEVELS=shops they are customers in the shops of Minetown */
 staticfn void
 testseed_travel(void)
 {
@@ -581,13 +636,18 @@ testseed_travel(void)
 
     if (travels < 0) {
         how = getenv("NH_TESTLEVELS");
-        travels = !how ? 0 : !strcmp(how, "planes") ? 2 : 1;
+        travels = !how ? 0 : !strcmp(how, "planes") ? 2
+                  : !strcmp(how, "shops") ? 3 : 1;
     }
     if (!travels)
         return;
     for_each_hero(i) {
-        if (rn2(100) || is_hero_leaving() || u.utotype)
+        if (rn2((travels == 3) ? 20 : 100) || is_hero_leaving() || u.utotype)
             continue;
+        if (travels == 3) {
+            testseed_go_shopping();
+            continue;
+        }
         if (travels == 2) {
             if (In_endgame(&u.uz) || !rn2(3)) {
                 dest = astral_level;

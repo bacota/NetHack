@@ -2576,6 +2576,8 @@ show_gamelog(int final)
     Sprintf(buf, "%s events:", final ? "Major" : "Logged");
     putstr(win, 0, buf);
     for (llmsg = gg.gamelog; llmsg; llmsg = llmsg->next) {
+        if (llmsg->hero != gh.active_hero)
+            continue;
         if (final && !majorevent(llmsg))
             continue;
         if (!final && !wizard && spoilerevent(llmsg))
@@ -2706,8 +2708,8 @@ vanqsort_cmp(
         break;
     case VANQ_COUNT_H_L:
     case VANQ_COUNT_L_H:
-        died1 = svm.mvitals[indx1].died;
-        died2 = svm.mvitals[indx2].died;
+        died1 = num_vanquished(indx1);
+        died2 = num_vanquished(indx2);
         res = died2 - died1; /* dead count high to low */
         if (flags.vanq_sortmode == VANQ_COUNT_L_H)
             res = -res; /* dead count low to high */
@@ -2820,7 +2822,7 @@ list_vanquished(char defquery, boolean ask)
     /* get totals first */
     ntypes = 0;
     for (i = LOW_PM; i < NUMMONS; i++) {
-        if ((nkilled = (int) svm.mvitals[i].died) == 0)
+        if ((nkilled = num_vanquished(i)) == 0)
             continue;
         mindx[ntypes++] = i;
         total_killed += (long) nkilled;
@@ -2873,7 +2875,7 @@ list_vanquished(char defquery, boolean ask)
             qsort((genericptr_t) mindx, ntypes, sizeof *mindx, vanqsort_cmp);
             for (ni = 0; ni < ntypes; ni++) {
                 i = mindx[ni];
-                nkilled = svm.mvitals[i].died;
+                nkilled = num_vanquished(i);
                 Rider = is_rider(&mons[i]);
                 mlet = mons[i].mlet;
                 if (class_header

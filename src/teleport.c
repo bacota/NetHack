@@ -1777,7 +1777,7 @@ rloc_to_core(
         for (otmp = mtmp->minvent; otmp; otmp = otmp->nobj) {
             if (otmp->no_charge)
                 otmp->no_charge = 0;
-            else if (shkp && onshopbill(otmp, shkp, TRUE))
+            else if (shkp && is_on_shop_bill(otmp, shkp))
                 stolen_value(otmp, oldx, oldy, peaceful, FALSE);
         }
     }

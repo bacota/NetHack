@@ -163,7 +163,7 @@ describe('playing', { concurrency: true }, () => {
     test('S saves, and joining again goes on', async () => {
         const { game, token, client } = await play({ name: 'Frank' });
         client.type('10s');
-        await client.until(() => turn(client) >= 10, 'ten turns');
+        await client.until(() => turn(client) >= 11, 'all ten turns');
         const before = turn(client);
         client.type('Sy');
         assert.equal((await client.message('ended')).state, 'saved');

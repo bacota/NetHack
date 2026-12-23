@@ -741,10 +741,20 @@ of client can show. The last hero gets it too, after today's questions.
 
 ## 11. Things that exist once per game
 
-- **Shops.** `struct eshk` holds one customer's bill, credit, debit, loan and visit count. Move
-  those into a per-hero account, stored with the hero and copied into the shopkeeper on
-  `hero_switch()` when both are on the level. `gb.billobjs` is split the same way. One hero using
-  up or picking up something another hero has on their bill charges the first.
+- **Shops.** Every hero has an account with every shopkeeper: bill, credit, debit, loan, visit
+  count, and whether the shopkeeper follows them. The active hero's is in `struct eshk`, where all of
+  the code expects it. The others are on `mextra->accounts`, saved with the shopkeeper, and `ESHK()`
+  exchanges them when another hero is active. `gb.billobjs` stays one list per level; an object on it
+  belongs to whoever has it on their bill.
+  - If one hero takes, changes or destroys something that another has on their bill, it stays there
+    as used up (`is_charged_to_other()`).
+  - What has been stolen, and the anger about it, is the same for all: an angry shopkeeper charges
+    everybody more and attacks whoever is near. Anybody can pay, which ends it for all.
+  - A shopkeeper cares first about a hero they follow, then about one who has something to pay, and
+    otherwise about the nearest (`shop_customer()`). They don't follow a thief to another level while
+    others on the level owe them something.
+  - Leaving a shop without paying is theft even while the shopkeeper is out after somebody else. If
+    the shopkeeper is gone from the level, everybody can keep what they have.
 - **Quest: one per role.** `init_dungeons()` (`src/dungeon.c`) adds a quest dungeon and a portal
   branch for each different role in the game.
   - `struct role_quest`, one per quest, in `svd.dungeon_topology`: role, dungeon number, home, locate and goal levels, and the
@@ -786,8 +796,8 @@ of client can show. The last hero gets it too, after today's questions.
     `save.c`, `restore.c`, `files.c` and `util/recover.c`, raise `MAXDUNGEON`, and spread the portals
     further. Add a compile-time check that stops the build if `MAXHEROES` is above 6, with a comment
     that points to these rules.
-- **Genocide.** After any genocide, check `ugenocided()` for every hero, and `kill_eggs()` in every
-  inventory.
+- **Genocide.** After any genocide, `heroes_genocided()` visits every other hero: monsters of that
+  kind die on their level, eggs in their pack too, and they themselves if they were one.
 - **Amulet, Wizard, demigod events.** Fields in `u`, so already per hero. `intervene()` and
   `resurrect()` act on the active hero. Only one Amulet exists, so only one hero can ascend with
   it.
@@ -796,7 +806,8 @@ of client can show. The last hero gets it too, after today's questions.
 - **Conflict**, **Elbereth**, **scare monster**: evaluated for the hero the monster targets.
 - **Difficulty** for random monsters: the first hero on that level.
 - **Deaths and history.** `mvitals[].died` and `gg.gamelog` stay game-wide, for extinction and the
-  log files. Each log entry gets a hero number; `#chronicle` and `#vanquished` show only one's own.
+  log files. Each log entry has a hero number, and every hero a count of the monsters that died while
+  concerned with them; `#chronicle` and `#vanquished` show only one's own.
 - **Time.** `urealtime` stays one per game.
 
 ## 12. Saving and restarting
@@ -813,7 +824,7 @@ of client can show. The last hero gets it too, after today's questions.
 - **Nothing about the interface is saved.** Each hero's message history is asked from their own
   interface (`getmsghistory()`), as plain text that any other kind can take back.
 - The level files of occupied levels are written from the levels in memory.
-- The save format has changed, also for games with one hero: `EDITLEVEL` is 2, and older saves and
+- The save format has changed, also for games with one hero: `EDITLEVEL` is 3, and older saves and
   bones aren't accepted. The code that `sfctool` shares with the game reads and writes the new
   format, several heroes included, and compiles; it has not been run, because `sfctool` can't be
   linked without Universal Ctags. If this branch is later merged with `bruce`, `src/bonecheck.c`

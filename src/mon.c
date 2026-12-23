@@ -2711,6 +2711,7 @@ dealloc_mextra(struct monst *m)
             free((genericptr_t) x->epri), x->epri = 0;
         if (x->eshk)
             free((genericptr_t) x->eshk), x->eshk = 0;
+        free_shop_accounts(x);
         if (x->emin)
             free((genericptr_t) x->emin), x->emin = 0;
         if (x->edog)
@@ -3199,6 +3200,8 @@ mondead(struct monst *mtmp)
     mndx = monsndx(mtmp->data);
     if (svm.mvitals[mndx].died < 255)
         svm.mvitals[mndx].died++;
+    if (gh.nheroes > 1)
+        hero_vanquished(mndx);
 
     /* if it's a (possibly polymorphed) quest leader, mark him as dead */
     if ((quest = quest_led_by(mtmp)) != 0)
@@ -5399,6 +5402,60 @@ mgender_from_permonst(
     }
 }
 
+/* A monster has changed its shape; if it has engulfed or is holding the active
+   hero, or is held by them, see whether that can go on.  Returns True if a
+   message about the change has been given. */
+boolean
+newcham_holder(
+    struct monst *mtmp,
+    struct permonst *olddata, /* its former shape */
+    const char *oldname)
+{
+    struct permonst *mdat = mtmp->data;
+    boolean told = FALSE;
+
+    if (u.ustuck == mtmp) {
+        if (u.uswallow) {
+            if (!attacktype(mdat, AT_ENGL)) {
+                /* Does mdat care? */
+                if (!noncorporeal(mdat) && !is_whirly(mdat)
+                    && !(amorphous(mdat) || mdat->mlet == S_LIGHT)) {
+                    char msgtrail[BUFSZ];
+
+                    if (is_vampshifter(mtmp)) {
+                        Sprintf(msgtrail, " which was a shapeshifted %s",
+                                noname_monnam(mtmp, ARTICLE_NONE));
+                    } else if (digests(mdat)) {
+                        Strcpy(msgtrail, "'s stomach");
+                    } else {
+                        msgtrail[0] = '\0';
+                    }
+                    /* Do this even if msg is FALSE */
+                    You("%s %s%s!",
+                        (amorphous(olddata) || is_whirly(olddata))
+                            ? "emerge from" : "break out of",
+                        oldname, msgtrail);
+                    told = TRUE;
+                    mtmp->mhp = 1; /* almost dead */
+                }
+                expels(mtmp, olddata, FALSE);
+            } else {
+                /* update swallow glyphs for new monster */
+                swallowed(0);
+            }
+        } else if ((!sticks(mdat) && !sticks(gy.youmonst.data))
+                   /* sticky hero can't continue to hold mtmp if it has
+                      turned into a non-solid creature; we don't use
+                      uunstick() for that because its message would be
+                      shown out of sequence [before 'if (msg)' below];
+                      unstuck() doesn't issue any messages */
+                   || unsolid(mdat)) {
+            unstuck(mtmp);
+        }
+    }
+    return told;
+}
+
 /* make a chameleon take on another shape, or a polymorph target
    (possibly self-inflicted) become a different monster;
    returns 1 if it actually changes form */
@@ -5545,45 +5602,9 @@ newcham(
     mtmp->minvis = mtmp->invis_blkd ? 0 : mtmp->perminvis;
     if (mtmp->mundetected)
         (void) hideunder(mtmp);
-    if (u.ustuck == mtmp) {
-        if (u.uswallow) {
-            if (!attacktype(mdat, AT_ENGL)) {
-                /* Does mdat care? */
-                if (!noncorporeal(mdat) && !is_whirly(mdat)
-                    && !(amorphous(mdat) || mdat->mlet == S_LIGHT)) {
-                    char msgtrail[BUFSZ];
-
-                    if (is_vampshifter(mtmp)) {
-                        Sprintf(msgtrail, " which was a shapeshifted %s",
-                                noname_monnam(mtmp, ARTICLE_NONE));
-                    } else if (digests(mdat)) {
-                        Strcpy(msgtrail, "'s stomach");
-                    } else {
-                        msgtrail[0] = '\0';
-                    }
-                    /* Do this even if msg is FALSE */
-                    You("%s %s%s!",
-                        (amorphous(olddata) || is_whirly(olddata))
-                            ? "emerge from" : "break out of",
-                        l_oldname, msgtrail);
-                    msg = FALSE; /* message has been given */
-                    mtmp->mhp = 1; /* almost dead */
-                }
-                expels(mtmp, olddata, FALSE);
-            } else {
-                /* update swallow glyphs for new monster */
-                swallowed(0);
-            }
-        } else if ((!sticks(mdat) && !sticks(gy.youmonst.data))
-                   /* sticky hero can't continue to hold mtmp if it has
-                      turned into a non-solid creature; we don't use
-                      uunstick() for that because its message would be
-                      shown out of sequence [before 'if (msg)' below];
-                      unstuck() doesn't issue any messages */
-                   || unsolid(mdat)) {
-            unstuck(mtmp);
-        }
-    }
+    if (newcham_holder(mtmp, olddata, l_oldname))
+        msg = FALSE; /* message has been given */
+    heroes_held_by_newcham(mtmp, olddata, l_oldname);
 
     if (mdat == &mons[PM_LONG_WORM] && (mtmp->wormno = get_wormno()) != 0) {
         initworm(mtmp, rn2(5));

@@ -77,6 +77,7 @@ struct hero_extra {
     int p_trouble, p_type;
     unsigned stealoid, stealmid; /* for stealarm() */
     short corpsenm_digested;    /* for Finish_digestion() */
+    uchar vanquished[NUMMONS];
 };
 
 /* is this the game of a server?  See sys/unix/herosrv.c */

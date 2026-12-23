@@ -1373,6 +1373,8 @@ extern void hero_moved_away(struct monst *) NONNULLARG1;
 extern int hero_damaged_by_you(struct monst *, struct attack *) NONNULLARG12;
 extern void hero_missed_by_you(struct monst *) NONNULLARG1;
 extern void heroes_genocided(void);
+extern void hero_vanquished(int);
+extern int num_vanquished(int);
 extern void heroes_detect(int);
 extern boolean is_hero_playing(int);
 extern boolean is_hero_present(int);
@@ -1408,6 +1410,8 @@ extern void hero_make_room_on_arrival(void);
 extern void heroes_forget_obj(const struct obj *) NONNULLARG1;
 extern boolean is_hero_afloat(int);
 extern void heroes_move_with(struct monst *) NONNULLARG1;
+extern void heroes_held_by_newcham(struct monst *, struct permonst *,
+                                   const char *) NONNULLPTRS;
 extern void hero_floated(struct monst *, coordxy, coordxy) NONNULLARG1;
 extern int hero_carrying(const struct obj *) NONNULLARG1;
 extern void heroes_sanity_check(void);
@@ -1996,6 +2000,8 @@ extern boolean valid_vampshiftform(int, int);
 extern boolean validvamp(struct monst *, int *, int) NONNULLARG12;
 extern int select_newcham_form(struct monst *) NONNULLARG1;
 extern void mgender_from_permonst(struct monst *, struct permonst *) NONNULLARG12;
+extern boolean newcham_holder(struct monst *, struct permonst *,
+                              const char *) NONNULLPTRS;
 extern int newcham(struct monst *, struct permonst *, unsigned) NONNULLARG1;
 extern int can_be_hatched(int);
 extern int egg_type_from_parent(int, boolean);
@@ -2672,7 +2678,7 @@ extern void You_see(const char *, ...) PRINTF_F(1, 2);
 extern void pline_The(const char *, ...) PRINTF_F(1, 2);
 extern void There(const char *, ...) PRINTF_F(1, 2);
 extern void verbalize(const char *, ...) PRINTF_F(1, 2);
-extern void gamelog_add(long, long, const char *);
+extern void gamelog_add(long, long, int, const char *);
 extern void livelog_printf(long, const char *, ...) PRINTF_F(2, 3);
 extern void raw_printf(const char *, ...) PRINTF_F(1, 2);
 extern void impossible(const char *, ...) PRINTF_F(1, 2);
@@ -3111,6 +3117,14 @@ extern void bclose(int);
 
 /* ### shk.c ### */
 
+extern void free_shop_accounts(struct mextra *) NONNULLARG1;
+extern struct eshk **eshk_of(struct monst *) NONNULL NONNULLARG1;
+extern void shops_switch_hero(void);
+extern void shop_closes(struct monst *) NONNULLARG1;
+extern int shop_customer(struct monst *) NONNULLARG1;
+extern boolean is_on_shop_bill(struct obj *, struct monst *) NONNULLARG1;
+extern boolean is_on_a_bill(struct obj *) NONNULLARG1;
+extern boolean is_charged_to_other(struct obj *, boolean) NONNULLARG1;
 /* setpaid() has a conditional code block near the end of the
    function, where arg1 is tested for NULL, preventing NONNULLARG1 */
 extern void setpaid(struct monst *) NO_NNARGS;

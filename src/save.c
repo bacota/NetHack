@@ -431,6 +431,7 @@ staticfn void
 save_hero_extra(NHFILE *nhfp, const struct hero_extra *extra)
 {
     struct hero_extra copy = *extra; /* Sfo_xxx() want no const */
+    int i;
 
     Sfo_boolean(nhfp, &copy.is_gone, "hero-is_gone");
     Sfo_boolean(nhfp, &copy.is_aside, "hero-is_aside");
@@ -450,6 +451,8 @@ save_hero_extra(NHFILE *nhfp, const struct hero_extra *extra)
     Sfo_unsigned(nhfp, &copy.stealoid, "hero-stealoid");
     Sfo_unsigned(nhfp, &copy.stealmid, "hero-stealmid");
     Sfo_short(nhfp, &copy.corpsenm_digested, "hero-corpsenm_digested");
+    for (i = 0; i < NUMMONS; ++i)
+        Sfo_uchar(nhfp, &copy.vanquished[i], "hero-vanquished");
 }
 
 /* what the active hero remembers of all levels.  Most of it is the same as
@@ -1140,8 +1143,10 @@ saveobjchn(NHFILE *nhfp, struct obj **obj_p)
                                      * unfortunately, we can't clear that
                                      * until after the monster is saved */
             /* clear 'uball' and 'uchain' pointers if resetting their mask;
-               could also do same for other worn items but don't need to */
-            if ((otmp->owornmask & (W_BALL | W_CHAIN)) != 0
+               could also do same for other worn items but don't need to;
+               for inventory, allunworn() does it below, and setworn() would
+               look at other worn items that have already been released */
+            if ((otmp->owornmask & (W_BALL | W_CHAIN)) != 0 && !is_invent
                 /* it may be another hero's */
                 && (gh.nheroes == 1 || otmp == uball || otmp == uchain))
                 setworn((struct obj *) 0,
@@ -1192,7 +1197,17 @@ savemon(NHFILE *nhfp, struct monst *mtmp)
         buflen = ESHK(mtmp) ? (int) sizeof (struct eshk) : 0;
         Sfo_int(nhfp, &buflen, "monst-eshk_length");
         if (buflen > 0) {
+            struct shop_account *account;
+
             Sfo_eshk(nhfp, ESHK(mtmp), "monst-eshk");
+            buflen = 0;
+            for (account = mtmp->mextra->accounts; account;
+                 account = account->next)
+                ++buflen;
+            Sfo_int(nhfp, &buflen, "monst-accounts");
+            for (account = mtmp->mextra->accounts; account;
+                 account = account->next)
+                Sfo_eshk(nhfp, &account->eshk, "monst-account");
         }
         buflen = EMIN(mtmp) ? (int) sizeof (struct emin) : 0;
         Sfo_int(nhfp, &buflen, "monst-emin_length");

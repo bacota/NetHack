@@ -1170,6 +1170,12 @@ dealloc_mextra(struct monst* m)
             free((genericptr_t) x->epri);
         if (x->eshk)
             free((genericptr_t) x->eshk);
+        while (x->accounts) {
+            struct shop_account *next = x->accounts->next;
+
+            free((genericptr_t) x->accounts);
+            x->accounts = next;
+        }
         if (x->emin)
             free((genericptr_t) x->emin);
         if (x->edog)

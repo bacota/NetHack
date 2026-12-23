@@ -10,7 +10,11 @@ export function sceneTest({ name, run, options = {}, build }) {
     test(name, async () => {
         const s = await Scene.start({ build: build(), ...options });
         try {
-            await run(s);
+            await run(s).catch((err) => {
+                // a crash explains whatever has gone wrong after it
+                throw s.result?.code === 0 || !s.result ? err
+                    : new Error(`the engine crashed: ${s.result.signal}\n${s.result.log}`, { cause: err });
+            });
             assert.equal(await s.panics(), '');
             assert.ok(!s.result || s.result.code === 0, `the engine crashed: ${JSON.stringify(s.result)}`);
         } finally {
@@ -136,4 +140,15 @@ export async function slay(s, hero, name) {
             return 'm';
         }],
     ]);
+}
+
+// can a hero who senses monsters find one by its name?
+export async function canFind(s, hero, name) {
+    let n = 0;
+    let isFound = false;
+    await s.play(hero, '#wizkill\n', [[/./s, (text) => {
+        isFound ||= name.test(text.split('\n')[0]);
+        return isFound || ++n > 60 ? '\x1b' : 'm';
+    }]]);
+    return isFound;
 }

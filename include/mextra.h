@@ -128,7 +128,7 @@ struct eshk {
     long loan;            /* shop-gold picked (part of debit) */
     int shoptype;         /* the value of svr.rooms[shoproom].rtype */
     schar shoproom;       /* index in svr.rooms; set by inshop() */
-    schar unused;         /* to force alignment for stupid compilers */
+    schar hero;           /* whose account this is, see eshk_of() */
     boolean following;    /* following customer since he owes us sth */
     boolean surcharge;    /* angry shk inflates prices */
     boolean dismiss_kops; /* pacified shk sends kops away */
@@ -201,6 +201,15 @@ struct ebones {
 };
 
 /***
+ **     what another customer owes; of 'eshk', only what is about a customer
+ **     is used (see copy_account() in shk.c)
+ */
+struct shop_account {
+    struct shop_account *next;
+    struct eshk eshk;
+};
+
+/***
  **     mextra.h -- collection of all monster extensions
  */
 struct mextra {
@@ -211,6 +220,7 @@ struct mextra {
     struct emin *emin;
     struct edog *edog;
     struct ebones *ebones;
+    struct shop_account *accounts; /* of the heroes who aren't active */
     int mcorpsenm; /* obj->corpsenm for mimic posing as statue or corpse,
                     * obj->spe (fruit index) for one posing as a slime mold,
                     * or an alignment mask for one posing as an altar */
@@ -219,7 +229,13 @@ struct mextra {
 #define MGIVENNAME(mon) ((mon)->mextra->mgivenname)
 #define EGD(mon) ((mon)->mextra->egd)
 #define EPRI(mon) ((mon)->mextra->epri)
+#ifndef SFCTOOL
+/* with the account of the active hero */
+#define ESHK(mon) \
+    (*((gh.nheroes > 1) ? eshk_of(mon) : &(mon)->mextra->eshk))
+#else
 #define ESHK(mon) ((mon)->mextra->eshk)
+#endif
 #define EMIN(mon) ((mon)->mextra->emin)
 #define EDOG(mon) ((mon)->mextra->edog)
 #define EBONES(mon) ((mon)->mextra->ebones)

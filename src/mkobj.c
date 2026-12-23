@@ -721,6 +721,8 @@ bill_dummy_object(struct obj *otmp)
     struct obj *dummy;
     long cost = 0L;
 
+    if (is_charged_to_other(otmp, FALSE))
+        return;
     if (otmp->unpaid) {
         cost = unpaid_cost(otmp, COST_SINGLEOBJ);
         subfrombill(otmp, shop_keeper(*u.ushops));
@@ -769,6 +771,8 @@ costly_alteration(struct obj *obj, int alter_type)
         alter_type = 0;
     }
 
+    if (is_charged_to_other(obj, FALSE))
+        return;
     ox = oy = 0;    /* lint suppression */
     objroom = '\0'; /* ditto */
     if (carried(obj) || obj->where == OBJ_FREE) {
@@ -3201,6 +3205,11 @@ shop_obj_sanity(struct obj *obj, const char *mesg)
     why = (const char *) 0;
     if (obj->no_charge && obj->unpaid) {
         why = "%s obj both unpaid and no_charge! %s %s: %s";
+    } else if (obj->unpaid && gh.nheroes > 1) {
+        /* the shopkeeper may be away because of another hero, so that things
+           can stay unpaid anywhere on the level; somebody has to owe them */
+        if (!is_on_a_bill(obj))
+            why = "%s unpaid obj not on any bill! %s %s: %s";
     } else if (obj->unpaid) {
         /* unpaid is only applicable for directly carried objects, for
            objects inside carried containers, for used up items on the
@@ -3217,7 +3226,7 @@ shop_obj_sanity(struct obj *obj, const char *mesg)
             why = "%s unpaid obj not inside tended shop! %s %s: %s";
         else if (!shkp)
             why = "%s unpaid obj inside untended shop! %s %s: %s";
-        else if (!onshopbill(obj, shkp, TRUE))
+        else if (!is_on_shop_bill(obj, shkp))
             why = "%s unpaid obj not on shop bill! %s %s: %s";
     } else if (obj->no_charge) {
         /* no_charge is only applicable for floor objects in shops, for
@@ -3227,11 +3236,14 @@ shop_obj_sanity(struct obj *obj, const char *mesg)
             && otop->where != OBJ_BURIED
             && otop->where != OBJ_MINVENT)
             why = "%s no_charge obj not on floor! %s %s: %s";
-        else if (!costly && !costlytoo)
+        else if (!costly && !costlytoo
+                 /* one hero's things stay theirs while the shopkeeper is
+                    out after another */
+                 && (gh.nheroes == 1 || !*in_rooms(x, y, SHOPBASE)))
             why = "%s no_charge obj not inside tended shop! %s %s: %s";
         else if (!shkp)
             why = "%s no_charge obj inside untended shop! %s %s: %s";
-        else if (onshopbill(obj, shkp, TRUE))
+        else if (is_on_shop_bill(obj, shkp))
             why = "%s no_charge obj on shop bill! %s %s: %s";
     }
     if (why)

@@ -501,14 +501,16 @@ verbalize(const char *line, ...)
 #ifdef CHRONICLE
 
 void
-gamelog_add(long glflags, long gltime, const char *str)
+gamelog_add(long glflags, long gltime, int hero, const char *str)
 {
     struct gamelog_line *tmp;
     struct gamelog_line *lst = gg.gamelog;
 
     tmp = (struct gamelog_line *) alloc(sizeof (struct gamelog_line));
+    (void) memset((genericptr_t) tmp, 0, sizeof *tmp); /* it gets saved */
     tmp->turn = gltime;
     tmp->flags = glflags;
+    tmp->hero = hero;
     tmp->text = dupstr(str);
     tmp->next = NULL;
     while (lst && lst->next)
@@ -529,7 +531,7 @@ livelog_printf(long ll_type, const char *line, ...)
     (void) vsnprintf(gamelogbuf, sizeof gamelogbuf, line, the_args);
     va_end(the_args);
 
-    gamelog_add(ll_type, svm.moves, gamelogbuf);
+    gamelog_add(ll_type, svm.moves, gh.active_hero, gamelogbuf);
     strNsubst(gamelogbuf, "\t", "_", 0);
     livelog_add(ll_type, gamelogbuf);
 }
@@ -538,7 +540,8 @@ livelog_printf(long ll_type, const char *line, ...)
 
 void
 gamelog_add(
-    long glflags UNUSED, long gltime UNUSED, const char *msg UNUSED)
+    long glflags UNUSED, long gltime UNUSED, int hero UNUSED,
+    const char *msg UNUSED)
 {
     ; /* nothing here */
 }

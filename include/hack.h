@@ -528,6 +528,7 @@ enum game_end_types {
 struct gamelog_line {
     long turn; /* turn when this happened */
     long flags; /* LL_foo flags */
+    int hero; /* whose event it was; index into heroes[] */
     char *text;
     struct gamelog_line *next;
 };
