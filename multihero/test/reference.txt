@@ -1,0 +1,3 @@
+The commit that added this file is the reference for regression.test.mjs:
+its game code is that of upstream, except that a build with -DNH_TESTSEED
+plays repeatable games.
