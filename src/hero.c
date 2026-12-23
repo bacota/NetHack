@@ -1214,6 +1214,13 @@ is_hero_playing(int i)
     return (!heroes[i].is_leaving && !heroes[i].is_gone);
 }
 
+/* is their game over, and everything about it settled? */
+boolean
+is_hero_gone(int i)
+{
+    return heroes[i].is_gone;
+}
+
 boolean
 is_hero_aside(int i)
 {
@@ -1288,6 +1295,8 @@ hero_leave(void)
             o_unleash(otmp);
     if (paybill((how == ESCAPED) ? -1 : (how != QUIT), TRUE))
         finish_paybill();
+    if (how == ESCAPED)
+        forgive_debts();
     paygd(TRUE);
     /* pets lose interest in people */
     for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)

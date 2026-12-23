@@ -216,7 +216,8 @@ eshk_of(struct monst *shkp)
     if (!eshk || eshk->hero == gh.active_hero)
         return &shkp->mextra->eshk;
 
-    if (is_hero_playing(eshk->hero)
+    /* somebody who has just died still has to settle it, see hero_leave() */
+    if (!is_hero_gone(eshk->hero)
         && (eshk->credit || eshk->debit || eshk->loan || eshk->following
             || eshk->visitct || eshk->customer[0] || eshk->billct))
         new_shop_account(shkp, eshk);
@@ -430,6 +431,17 @@ close_accounts(struct monst *shkp)
         eshk->credit = eshk->debit = eshk->loan = 0L;
         eshk->following = FALSE;
     }
+}
+
+/* the active hero has left the dungeon, where nobody can make them pay */
+void
+forgive_debts(void)
+{
+    struct monst *shkp;
+
+    for (shkp = next_shkp(fmon, FALSE); shkp;
+         shkp = next_shkp(shkp->nmon, FALSE))
+        setpaid(shkp);
 }
 
 /* The shopkeeper is about to leave the level, and in a game with one hero that
@@ -3691,6 +3703,20 @@ unpaid_cost(
         }
     }
 
+    if (!bp && !amt && gh.nheroes > 1) {
+        /* the hero may have left the shop with it while the shopkeeper is
+           out after another one */
+        for (shkp = next_shkp(fmon, FALSE); shkp;
+             shkp = next_shkp(shkp->nmon, FALSE)) {
+            if ((bp = onbill(unp_obj, shkp, TRUE)) != 0)
+                amt = bp->price * ((cost_type != COST_SINGLEOBJ)
+                                       ? unp_obj->quan : 1L);
+            if (cost_type == COST_CONTENTS && Has_contents(unp_obj))
+                amt = contained_cost(unp_obj, shkp, amt, FALSE, TRUE);
+            if (bp || (!unp_obj->unpaid && amt))
+                break;
+        }
+    }
     if (!bp && (bp = others_bill(unp_obj, (struct monst *) 0, (int *) 0))) {
         /* somebody else will have to pay for it */
         amt = bp->price;

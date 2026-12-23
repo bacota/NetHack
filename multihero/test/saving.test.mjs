@@ -65,7 +65,7 @@ describe('fuzzing with restarts', PARALLEL, () => {
     for (const [what, env] of [
         ['on one level', {}],
         ['who travel, die, come and go', { NH_TESTLEVELS: 'dungeon', NH_TESTDEATHS: '1', NH_TESTAWAY: '1' }],
-        ['in shops', { NH_TESTLEVELS: 'shops', NH_TESTAWAY: '1' }],
+        ['in shops', { NH_TESTLEVELS: 'shops', NH_TESTDEATHS: '1', NH_TESTAWAY: '1' }],
         ['on the planes', { NH_TESTLEVELS: 'planes', NH_TESTAWAY: '1' }],
     ])
         for (const heroes of [1, 2, 6])
