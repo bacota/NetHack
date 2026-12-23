@@ -12,6 +12,9 @@ const HEROES = [
     { name: 'Alice', role: 'Valkyrie', race: 'human', gender: 'female', align: 'neutral' },
     { name: 'Bob', role: 'Archeologist', race: 'human', gender: 'male', align: 'neutral' },
     { name: 'Carol', role: 'Samurai', race: 'human', gender: 'female', align: 'lawful' },
+    { name: 'Dave', role: 'Tourist', race: 'human', gender: 'male', align: 'neutral' },
+    { name: 'Eve', role: 'Rogue', race: 'human', gender: 'female', align: 'chaotic' },
+    { name: 'Frank', role: 'Priest', race: 'human', gender: 'male', align: 'neutral' },
 ];
 const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!safe_wait';
 // what the players answer when the scene doesn't say anything else
@@ -23,7 +26,7 @@ const ANSWERS = [
     [/Do you want (?:your|to see|an account)/, 'q'],
     [/teleported\?/, '.'],
 ];
-const KEYS = { '-1,-1': 'y', '0,-1': 'k', '1,-1': 'u', '-1,0': 'h', '1,0': 'l', '-1,1': 'b', '0,1': 'j', '1,1': 'n' };
+export const KEYS = { '-1,-1': 'y', '0,-1': 'k', '1,-1': 'u', '-1,0': 'h', '1,0': 'l', '-1,1': 'b', '0,1': 'j', '1,1': 'n' };
 
 export class Scene {
     dir;
@@ -129,7 +132,7 @@ export class Scene {
 
     // answer prompts until some hero can give a command
     async #answer(answers) {
-        for (let n = 0; n < 200; n++) {
+        for (let n = 0; n < 400; n++) {
             this.#current = await this.#event();
             if (this.result || this.#current.at === 'command')
                 return;
@@ -188,6 +191,10 @@ export class Scene {
     async position(hero) {
         while (this.#current.hero !== hero)
             await this.play(this.#current.hero, 's');
+        return this.cursor(hero);
+    }
+
+    cursor(hero) {
         const { active } = this.#terminals[hero].buffer;
         return { x: active.cursorX, y: active.cursorY };
     }

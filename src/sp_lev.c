@@ -1909,11 +1909,14 @@ staticfn unsigned int
 sp_amask_to_amask(unsigned int sp_amask)
 {
     unsigned int amask;
+    /* a quest is made for its role, whoever gets there first */
+    aligntyp coalign = In_quest(&u.uz) ? current_quest()->align
+                                       : u.ualignbase[A_ORIGINAL];
 
     if (sp_amask == AM_SPLEV_CO)
-        amask = Align2amask(u.ualignbase[A_ORIGINAL]);
+        amask = Align2amask(coalign);
     else if (sp_amask == AM_SPLEV_NONCO)
-        amask = Align2amask(noncoalignment(u.ualignbase[A_ORIGINAL]));
+        amask = Align2amask(noncoalignment(coalign));
     else if (sp_amask == AM_SPLEV_RANDOM)
         amask = induced_align(80);
     else
@@ -1948,6 +1951,8 @@ create_monster(monster *m, struct mkroom *croom)
     } else if (m->id != NON_PM) {
         pm = &mons[m->id];
         g_mvflags = (unsigned) svm.mvitals[monsndx(pm)].mvflags;
+        if (quest_needs_monster(monsndx(pm)))
+            g_mvflags &= ~G_EXTINCT; /* there are two of them */
         if ((pm->geno & G_UNIQ) && (g_mvflags & G_EXTINCT))
             return;
         if (g_mvflags & G_GONE) /* genocided or extinct */

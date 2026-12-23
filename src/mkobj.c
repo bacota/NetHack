@@ -1107,8 +1107,10 @@ mksobj_init(struct obj **obj, boolean artif)
             *obj = otmp;
         }
         /* simulate lacquered armor for samurai */
-        if (Role_if(PM_SAMURAI) && otmp->otyp == SPLINT_MAIL
-            && (svm.moves <= 1 || In_quest(&u.uz))) {
+        if (otmp->otyp == SPLINT_MAIL
+            && ((Role_if(PM_SAMURAI) && svm.moves <= 1)
+                || (In_quest(&u.uz)
+                    && quest_role(current_quest())->mnum == PM_SAMURAI))) {
 #ifdef UNIXPC
             /* optimizer bitfield bug */
             otmp->oerodeproof = 1;

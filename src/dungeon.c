@@ -58,6 +58,9 @@ staticfn void init_dungeon_branches(lua_State *, struct proto_dungeon *, int);
 staticfn void init_dungeon_set_entry(struct proto_dungeon *, int);
 staticfn void init_dungeon_set_depth(struct proto_dungeon *, int);
 staticfn void init_castle_tune(void);
+staticfn char *quest_dname(int, char *);
+staticfn void add_quest_dungeons(lua_State *);
+staticfn void fixup_quest_levels(void);
 staticfn void fixup_level_locations(void);
 staticfn void free_proto_dungeon(struct proto_dungeon *);
 staticfn void earth_sense(void);
@@ -784,15 +787,8 @@ static struct level_map {
                   { "wizard3", &wiz3_level },
                   { "minend", &mineend_level },
                   { "soko1", &sokoend_level },
-                  { X_START, &qstart_level },
-                  { X_LOCATE, &qlocate_level },
-                  { X_GOAL, &nemesis_level },
                   { "", (d_level *) 0 }
 };
-
-#undef X_START
-#undef X_LOCATE
-#undef X_GOAL
 
 staticfn int
 get_dgn_flags(lua_State *L)
@@ -1187,6 +1183,76 @@ init_castle_tune(void)
     svt.tune[5] = 0;
 }
 
+/* the name of a quest's dungeon; each has to be different, because branches
+   are matched to dungeons by name */
+staticfn char *
+quest_dname(int i, char *buf)
+{
+    if (!i)
+        return strcpy(buf, "The Quest");
+    Sprintf(buf, "The %s Quest",
+            roles[svd.dungeon_topology.d_quests[i].role].name.m);
+    return buf;
+}
+
+/* every role in the game has a quest; dungeon.lua describes one */
+staticfn void
+add_quest_dungeons(lua_State *L)
+{
+    char buf[BUFSZ];
+    int i;
+
+#if MAXHEROES > 6
+#error See "Raising MAXHEROES later" in DEVEL/multihero-plan.md.
+#endif
+    /* each is inserted after the first one */
+    for (i = svd.dungeon_topology.d_nquests - 1; i > 0; --i) {
+        lua_getglobal(L, "add_quest");
+        lua_pushstring(L, quest_dname(i, buf));
+        nhl_pcall_handle(L, 1, 0, "add_quest_dungeons", NHLpa_panic);
+    }
+}
+
+/* find the levels of each quest, and name them after its role */
+staticfn void
+fixup_quest_levels(void)
+{
+    struct role_quest *quest;
+    s_level *x;
+    branch *br;
+    char buf[BUFSZ];
+    int i, entries[MAXHEROES], j;
+
+    for (i = 0; i < svd.dungeon_topology.d_nquests; ++i) {
+        quest = &svd.dungeon_topology.d_quests[i];
+        quest->dnum = dname_to_dnum(quest_dname(i, buf));
+        for (x = svs.sp_levchn; x; x = x->next) {
+            if (x->dlevel.dnum != quest->dnum)
+                continue;
+            if (!strcmp(x->proto, X_START))
+                assign_level(&quest->start, &x->dlevel);
+            else if (!strcmp(x->proto, X_LOCATE))
+                assign_level(&quest->locate, &x->dlevel);
+            else if (!strcmp(x->proto, X_GOAL))
+                assign_level(&quest->nemesis, &x->dlevel);
+            else
+                continue;
+            Strcpy(buf, &x->proto[1]);
+            Sprintf(x->proto, "%s%s", roles[quest->role].filecode, buf);
+        }
+        br = quest_branch(quest);
+        entries[i] = ledger_no(&br->end1);
+        /* a level can have only one way into another dungeon */
+        for (j = 0; j < i; ++j)
+            if (entries[i] == entries[j])
+                panic("two quests start on the same level");
+    }
+}
+
+#undef X_START
+#undef X_LOCATE
+#undef X_GOAL
+
 /* fix up the special level names and locations for quick access */
 staticfn void
 fixup_level_locations(void)
@@ -1203,13 +1269,7 @@ fixup_level_locations(void)
         x = find_level(lev_map->lev_name);
         if (x) {
             assign_level(lev_map->lev_spec, &x->dlevel);
-            if (!strncmp(lev_map->lev_name, "x-", 2)) {
-                /* This is where the name substitution on the
-                 * levels of the quest dungeon occur.
-                 */
-                Sprintf(x->proto, "%s%s", gu.urole.filecode,
-                        &lev_map->lev_name[1]);
-            } else if (lev_map->lev_spec == &knox_level) {
+            if (lev_map->lev_spec == &knox_level) {
                 branch *br;
                 /*
                  * Kludge to allow floating Knox entrance.  We
@@ -1231,7 +1291,7 @@ fixup_level_locations(void)
     /*
      *  I hate hardwiring these names. :-(
      */
-    quest_dnum = dname_to_dnum("The Quest");
+    fixup_quest_levels();
     sokoban_dnum = dname_to_dnum("Sokoban");
     mines_dnum = dname_to_dnum("The Gnomish Mines");
     tower_dnum = dname_to_dnum("Vlad's Tower");
@@ -1275,7 +1335,7 @@ void
 init_dungeons(void)
 {
     lua_State *L;
-    int i, cl = 0;
+    int i, j, count, cl = 0;
     struct proto_dungeon pd;
     int tidx;
     nhl_sandbox_info sbi = {NHL_SB_SAFE, 1*1024*1024, 0, 1*1024*1024};
@@ -1320,13 +1380,14 @@ init_dungeons(void)
     svs.sp_levchn = (s_level *) 0;
 
     lua_settop(L, 0);
+    add_quest_dungeons(L);
 
     lua_getglobal(L, "dungeon");
     if (!lua_istable(L, -1))
         panic("dungeon is not a lua table");
 
     lua_len(L, -1);
-    svn.n_dgns = (int) lua_tointeger(L, -1);
+    svn.n_dgns = count = (int) lua_tointeger(L, -1);
     lua_pop(L, 1);
 
     pd.start = 0;
@@ -1343,9 +1404,11 @@ init_dungeons(void)
 
     tidx = lua_gettop(L);
 
-    lua_pushnil(L); /* first key */
     i = 0;
-    while (lua_next(L, tidx) != 0) {
+    /* not lua_next(), whose order is only sure for a table that has not
+       been changed */
+    for (j = 1; j <= count; ++j) {
+        lua_rawgeti(L, tidx, j);
 
         if (!lua_istable(L, -1))
             panic("dungeon[%i] is not a lua table", i);
@@ -1428,7 +1491,7 @@ deepest_lev_reached(boolean noquest)
     xint16 ret = 0;
 
     for (i = 0; i < svn.n_dgns; i++) {
-        if (noquest && i == quest_dnum)
+        if (noquest && quest_of_dungeon((xint16) i))
             continue;
         tmp.dlevel = svd.dungeons[i].dunlev_ureached;
         if (tmp.dlevel == 0)
@@ -1914,11 +1977,11 @@ get_level(d_level *newlevel, int levnum)
     newlevel->dlevel = levnum;
 }
 
-/* are you in the quest dungeon? */
+/* are you in a quest dungeon? */
 boolean
 In_quest(d_level *lev)
 {
-    return (boolean) (lev->dnum == quest_dnum);
+    return (boolean) (quest_of_dungeon(lev->dnum) != 0);
 }
 
 /* are you in the mines dungeon? */
@@ -2491,7 +2554,7 @@ print_dungeon(boolean bymenu, schar *rlev, xint16 *rdgn)
         /* only report "no portal found" when actually expecting a portal */
         else if (Is_earthlevel(&u.uz) || Is_waterlevel(&u.uz)
                  || Is_firelevel(&u.uz) || Is_airlevel(&u.uz)
-                 || Is_qstart(&u.uz) || at_dgn_entrance("The Quest")
+                 || Is_qstart(&u.uz) || at_quest_entrance()
                  || Is_knox(&u.uz))
             Strcpy(buf, "No portal found.");
 
@@ -3193,12 +3256,12 @@ recalc_mapseen(void)
     /* flags.castle retains previous value */
     mptr->flags.forgot = 0;
     /* flags.quest_summons disabled once quest finished */
-    mptr->flags.quest_summons = (at_dgn_entrance("The Quest")
+    mptr->flags.quest_summons = (at_quest_entrance()
                                  && u.uevent.qcalled
                                  && !(u.uevent.qcompleted
                                       || u.uevent.qexpelled
-                                      || svq.quest_status.leader_is_dead));
-    mptr->flags.questing = (on_level(&u.uz, &qstart_level)
+                                      || own_quest()->leader_is_dead));
+    mptr->flags.questing = (on_level(&u.uz, &own_quest()->start)
                             && svq.quest_status.got_quest);
     /* flags.msanctum, .valley, and .vibrating_square handled below */
 
@@ -3458,7 +3521,7 @@ staticfn const char *
 br_string2(branch *br)
 {
     /* Special case: quest portal says closed if kicked from quest */
-    boolean closed_portal = (br->end2.dnum == quest_dnum
+    boolean closed_portal = (br->end2.dnum == own_quest()->dnum
                              && u.uevent.qexpelled);
 
     switch (br->type) {
@@ -3600,7 +3663,7 @@ print_mapseen(
      * other text.
      */
     dnum = mptr->lev.dnum;
-    if (dnum == quest_dnum || dnum == knox_level.dnum)
+    if (In_quest(&mptr->lev) || dnum == knox_level.dnum)
         depthstart = 1;
     else
         depthstart = svd.dungeons[dnum].depth_start;
@@ -3716,10 +3779,12 @@ print_mapseen(
         Sprintf(buf, "%sA very big room.", PREFIX);
     } else if (mptr->flags.roguelevel) {
         Sprintf(buf, "%sA primitive area.", PREFIX);
-    } else if (on_level(&mptr->lev, &qstart_level)) {
+    } else if (Is_qstart(&mptr->lev)) {
         Sprintf(buf, "%sHome%s.", PREFIX,
                 mptr->flags.notreachable ? " (no way back...)" : "");
-        if (u.uevent.qcompleted)
+        if (!on_level(&mptr->lev, &own_quest()->start))
+            ; /* somebody else's */
+        else if (u.uevent.qcompleted)
             Sprintf(buf, "%sCompleted quest for %s.", PREFIX, ldrname());
         else if (mptr->flags.questing)
             Sprintf(buf, "%sGiven quest by %s.", PREFIX, ldrname());

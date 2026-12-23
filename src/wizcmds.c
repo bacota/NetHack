@@ -911,7 +911,7 @@ wiz_map_levltyp(void)
             Strcat(dsc, " mines");
         else if (In_sokoban(&u.uz))
             Strcat(dsc, " sokoban");
-        else if (u.uz.dnum == quest_dnum)
+        else if (In_quest(&u.uz))
             Strcat(dsc, " quest");
         else if (Is_knox(&u.uz))
             Strcat(dsc, " ludios");

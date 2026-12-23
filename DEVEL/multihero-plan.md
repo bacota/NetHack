@@ -747,9 +747,9 @@ of client can show. The last hero gets it too, after today's questions.
   up or picking up something another hero has on their bill charges the first.
 - **Quest: one per role.** `init_dungeons()` (`src/dungeon.c`) adds a quest dungeon and a portal
   branch for each different role in the game.
-  - `struct quest_info`, one per quest: role, dungeon number, home, locate and goal levels, and the
+  - `struct role_quest`, one per quest, in `svd.dungeon_topology`: role, dungeon number, home, locate and goal levels, and the
     shared half of `struct q_score` (`killed_leader`, `leader_is_dead`, `leader_m_id`,
-    `killed_nemesis`, `in_battle`, genders). The personal half (met the leader, was rejected, got
+    `killed_nemesis`, genders). The personal half (met the leader, was rejected, got
     the quest, and so on) moves to the hero.
   - `In_quest()` means any quest. `quest_dnum`, `qstart_level`, `qlocate_level` and
     `nemesis_level` mean the quest the active hero is in, or else their own. About 35 places use
@@ -760,8 +760,11 @@ of client can show. The last hero gets it too, after today's questions.
     leader judges each hero separately. Once the nemesis is dead, the leader accepts the artifact
     from any of them.
   - In another role's quest, `ok_to_quest()` is false, so they can't go below the home level.
-  - Expelling a hero removes the portal today. With another hero of that role alive, bar only the
-    expelled one.
+  - The leader sends away only the hero who isn't ready. (`expulsion()` can also remove the portal,
+    but nothing in the game asks for that today.)
+  - The Master of Thieves is the Rogues' leader and the Tourists' nemesis. With both roles in a
+    game there are two of him, and `quest_level_setup()` makes his type the nemesis on the levels of
+    the Tourists' quest and the leader elsewhere, whenever another level becomes the current one.
   - Names: branches are matched to dungeons by name, so each quest needs its own. The first role's
     stays "The Quest"; the others are "The Samurai Quest" and so on, which fit in `dname`. The seven
     places that look up "The Quest" by name must find the right one.
@@ -810,7 +813,7 @@ of client can show. The last hero gets it too, after today's questions.
 - **Nothing about the interface is saved.** Each hero's message history is asked from their own
   interface (`getmsghistory()`), as plain text that any other kind can take back.
 - The level files of occupied levels are written from the levels in memory.
-- The save format has changed, also for games with one hero: `EDITLEVEL` is 1, and older saves and
+- The save format has changed, also for games with one hero: `EDITLEVEL` is 2, and older saves and
   bones aren't accepted. The code that `sfctool` shares with the game reads and writes the new
   format, several heroes included, and compiles; it has not been run, because `sfctool` can't be
   linked without Universal Ctags. If this branch is later merged with `bruce`, `src/bonecheck.c`

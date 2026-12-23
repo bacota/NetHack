@@ -1723,6 +1723,7 @@ goto_level(
     assign_level(&u.uz0, &u.uz);
     assign_level(&u.uz, newlevel);
     assign_level(&u.utolev, newlevel);
+    quest_level_setup();
     u.utotype = UTOTYPE_NONE;
     if (!builds_up(&u.uz)) { /* usual case */
         if (dunlev(&u.uz) > dunlev_reached(&u.uz))
@@ -1979,9 +1980,9 @@ goto_level(
             record_achievement(ACH_BGRM);
         }
         /* main dungeon message from your quest leader */
-        if (!In_quest(&u.uz0) && at_dgn_entrance("The Quest")
+        if (!In_quest(&u.uz0) && at_quest_entrance()
             && !(u.uevent.qcompleted || u.uevent.qexpelled
-                 || svq.quest_status.leader_is_dead)) {
+                 || own_quest()->leader_is_dead)) {
             /* [TODO: copy of same TODO below; if an achievement for
                receiving quest call from leader gets added, that should
                come after logging new level entry] */

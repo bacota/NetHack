@@ -748,6 +748,7 @@ montraits(
 {
     struct monst *mtmp = (struct monst *) 0,
                  *mtmp2 = has_omonst(obj) ? get_mtraits(obj, TRUE) : 0;
+    struct role_quest *quest;
 
     if (mtmp2) {
         /* save_mtraits() validated mtmp2->mnum */
@@ -798,10 +799,8 @@ montraits(
         if (mtmp->m_id) {
             mtmp2->m_id = mtmp->m_id;
             /* might be bringing quest leader back to life */
-            if (svq.quest_status.leader_is_dead
-                /* leader_is_dead implies leader_m_id is valid */
-                && mtmp2->m_id == svq.quest_status.leader_m_id)
-                svq.quest_status.leader_is_dead = FALSE;
+            if ((quest = quest_led_by(mtmp2)) != 0)
+                quest->leader_is_dead = FALSE;
         }
         mtmp2->mx = mtmp->mx;
         mtmp2->my = mtmp->my;

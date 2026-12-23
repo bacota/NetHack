@@ -4420,7 +4420,7 @@ domagictrap(void)
                                    : "distant howling.");
             break;
         case 15:
-            if (on_level(&u.uz, &qstart_level))
+            if (on_level(&u.uz, &own_quest()->start))
                 You_feel(
                     "%slike the prodigal son.",
                     (flags.female || (Upolyd && is_neuter(gy.youmonst.data)))
@@ -4430,7 +4430,8 @@ domagictrap(void)
                 You("suddenly yearn for %s.",
                     Hallucination
                         ? "Cleveland"
-                        : (In_quest(&u.uz) || at_dgn_entrance("The Quest"))
+                        : (u.uz.dnum == own_quest()->dnum
+                           || at_quest_entrance())
                               ? "your nearby homeland"
                               : "your distant homeland");
             break;

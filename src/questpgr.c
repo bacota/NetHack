@@ -29,18 +29,21 @@ staticfn boolean com_pager_core(const char *, const char *, boolean, char **);
 
 static lua_State *questlua; /* cached interpreter for quest/cuss text */
 
+/* about the quest that the hero is in, or else their own */
 short
 quest_info(int typ)
 {
+    const struct Role *role = quest_role(current_quest());
+
     switch (typ) {
     case 0:
-        return gu.urole.questarti;
+        return role->questarti;
     case MS_LEADER:
-        return gu.urole.ldrnum;
+        return role->ldrnum;
     case MS_NEMESIS:
-        return gu.urole.neminum;
+        return role->neminum;
     case MS_GUARDIAN:
-        return gu.urole.guardnum;
+        return role->guardnum;
     default:
         impossible("quest_info(%d)", typ);
     }
@@ -151,6 +154,8 @@ homebase(void) /* return your role leader's location */
 int
 stinky_nemesis(struct monst *mon)
 {
+    struct role_quest *quest = quest_with_monster(MS_NEMESIS,
+                                                  monsndx(mon->data));
     char *mesg = 0;
     int res = 0;
 
@@ -167,11 +172,11 @@ stinky_nemesis(struct monst *mon)
             break;
         }
 #else
-    nhUse(mon);
     /* since nemdead() just gave the message for hero's nemesis even if 'mon'
-       is some other role's nemesis (feasible in wizard mode), base any gas
-       cloud on the text that was shown even if not appropriate for 'mon' */
-    (void) com_pager_core(gu.urole.filecode, "killed_nemesis", FALSE, &mesg);
+       is a nemesis of no role in the game (feasible in wizard mode), base any
+       gas cloud on the text that was shown even if not appropriate for 'mon' */
+    (void) com_pager_core(quest_role(quest ? quest : own_quest())->filecode,
+                          "killed_nemesis", FALSE, &mesg);
 #endif
 
     /* this is somewhat fragile; it assumes that when both {noxious or
@@ -220,8 +225,8 @@ qtext_pronoun(
                 : (lwhich == 'j') ? "their" : "?";
     } else {
         godgend = (who == 'd') ? svq.quest_status.godgend
-            : (who == 'l') ? svq.quest_status.ldrgend
-            : (who == 'n') ? svq.quest_status.nemgend
+            : (who == 'l') ? own_quest()->ldrgend
+            : (who == 'n') ? own_quest()->nemgend
             : 2; /* default to neuter */
         pnoun = (lwhich == 'h') ? genders[godgend].he
                 : (lwhich == 'i') ? genders[godgend].him
@@ -652,18 +657,19 @@ qt_pager(const char *msgid)
 struct permonst *
 qt_montype(void)
 {
+    const struct Role *role = quest_role(current_quest());
     int qpm;
 
     if (rn2(5)) {
-        qpm = gu.urole.enemy1num;
+        qpm = role->enemy1num;
         if (qpm != NON_PM && rn2(5) && !(svm.mvitals[qpm].mvflags & G_GENOD))
             return &mons[qpm];
-        return mkclass(gu.urole.enemy1sym, 0);
+        return mkclass(role->enemy1sym, 0);
     }
-    qpm = gu.urole.enemy2num;
+    qpm = role->enemy2num;
     if (qpm != NON_PM && rn2(5) && !(svm.mvitals[qpm].mvflags & G_GENOD))
         return &mons[qpm];
-    return mkclass(gu.urole.enemy2sym, 0);
+    return mkclass(role->enemy2sym, 0);
 }
 
 /* special levels can include a custom arrival message; display it */

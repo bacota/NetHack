@@ -508,6 +508,7 @@ save_hero(NHFILE *nhfp)
     gl.looseball = gl.loosechain = 0;
     for (i = 0; i < (MAXSPELL + 1); ++i)
         Sfo_spell(nhfp, &svs.spl_book[i], "gamestate-spl_book");
+    Sfo_q_score(nhfp, &svq.quest_status, "gamestate-quest_status");
     save_artifact_knowledge(nhfp);
     save_type_knowledge(nhfp);
     save_overview(nhfp);

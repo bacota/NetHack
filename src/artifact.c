@@ -2005,7 +2005,7 @@ invoke_banish(struct obj *obj UNUSED)
         if (mtmp->data->msound == MS_NEMESIS)
             continue;
 
-        if (In_quest(&u.uz) && !svq.quest_status.killed_nemesis)
+        if (In_quest(&u.uz) && !current_quest()->killed_nemesis)
             chance += 10;
         if (is_dprince(mtmp->data))
             chance += 2;

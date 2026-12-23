@@ -357,6 +357,26 @@ enum dismount_types {
     DISMOUNT_BYCHOICE = 7
 };
 
+/* There is a quest, with a dungeon of its own, for each different role in the
+   game.  Heroes with the same role share it. */
+struct role_quest {
+    short role;             /* index into roles[] */
+    aligntyp align;         /* original alignment of the role's first hero */
+    xint16 dnum;
+    d_level start, locate, nemesis;
+
+    /* the genders are chosen at game start instead of waiting until monster
+       creation, for messages that want to use pronouns */
+    uchar ldrgend;          /* leader's gender: 0=male, 1=female, 2=neuter */
+    uchar nemgend;          /* nemesis's gender */
+    boolean killed_leader;  /* by some hero; q_score says by whom */
+    boolean killed_nemesis;
+    /* keep track of leader presence/absence even if leader is
+       polymorphed, raised from dead, etc */
+    boolean leader_is_dead;
+    unsigned leader_m_id;
+};
+
 struct dgn_topology { /* special dungeon levels for speed */
     d_level d_oracle_level;
     d_level d_bigroom_level; /* unused */
@@ -380,9 +400,10 @@ struct dgn_topology { /* special dungeon levels for speed */
     d_level d_astral_level;
     xint16 d_tower_dnum;
     xint16 d_sokoban_dnum;
-    xint16 d_mines_dnum, d_quest_dnum;
+    xint16 d_mines_dnum;
     xint16 d_tutorial_dnum;
-    d_level d_qstart_level, d_qlocate_level, d_nemesis_level;
+    int d_nquests;
+    struct role_quest d_quests[MAXHEROES];
     d_level d_knox_level;
     d_level d_mineend_level;
     d_level d_sokoend_level;
@@ -413,14 +434,15 @@ struct dgn_topology { /* special dungeon levels for speed */
 #define tower_dnum              (svd.dungeon_topology.d_tower_dnum)
 #define sokoban_dnum            (svd.dungeon_topology.d_sokoban_dnum)
 #define mines_dnum              (svd.dungeon_topology.d_mines_dnum)
-#define quest_dnum              (svd.dungeon_topology.d_quest_dnum)
 #define tutorial_dnum           (svd.dungeon_topology.d_tutorial_dnum)
-#define qstart_level            (svd.dungeon_topology.d_qstart_level)
-#define qlocate_level           (svd.dungeon_topology.d_qlocate_level)
-#define nemesis_level           (svd.dungeon_topology.d_nemesis_level)
 #define knox_level              (svd.dungeon_topology.d_knox_level)
 #define mineend_level           (svd.dungeon_topology.d_mineend_level)
 #define sokoend_level           (svd.dungeon_topology.d_sokoend_level)
+/* of the quest that the active hero is in, or else of their own */
+#define quest_dnum              (current_quest()->dnum)
+#define qstart_level            (current_quest()->start)
+#define qlocate_level           (current_quest()->locate)
+#define nemesis_level           (current_quest()->nemesis)
 /* clang-format on */
 
 #define dunlev_reached(x) (svd.dungeons[(x)->dnum].dunlev_ureached)

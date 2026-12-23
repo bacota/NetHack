@@ -1344,7 +1344,7 @@ tamedog(
         || (obj && dogfood(mtmp, obj) >= MANFOOD))
         return FALSE;
 
-    if (mtmp->m_id == svq.quest_status.leader_m_id)
+    if (is_quest_leader(mtmp))
         return FALSE;
 
     /* add the pet extension */

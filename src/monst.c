@@ -64,7 +64,9 @@ static struct permonst mons_init[NUMMONS + 1] = {
 #undef NAM
 #undef NAMS
 
-void monst_globals_init(void); /* in hack.h but we're using config.h */
+/* in hack.h but we're using config.h */
+void monst_globals_init(void);
+void reset_permonst(int);
 
 struct permonst mons[SIZE(mons_init)];
 
@@ -73,6 +75,16 @@ monst_globals_init(void)
 {
     memcpy(mons, mons_init, sizeof mons);
     return;
+}
+
+/* undo what role_init() has done to a type of monster */
+void
+reset_permonst(int mndx)
+{
+    mons[mndx].msound = mons_init[mndx].msound;
+    mons[mndx].mflags2 = mons_init[mndx].mflags2;
+    mons[mndx].mflags3 = mons_init[mndx].mflags3;
+    mons[mndx].maligntyp = mons_init[mndx].maligntyp;
 }
 
 const struct attack c_sa_yes[NATTK] = SEDUCTION_ATTACKS_YES;

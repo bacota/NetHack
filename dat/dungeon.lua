@@ -331,3 +331,34 @@ dungeon = {
       }
    },
 }
+
+-- A game with heroes of several roles has a quest for each role.  The core
+-- calls this for each one after the first, which is described above.  Six
+-- levels are enough for the ways into six quests, and all of them are above
+-- Medusa.
+function add_quest(name)
+   local function copy(original)
+      local result = {};
+      for key, value in pairs(original) do
+         result[key] = value;
+      end
+      result.name = name;
+      return result;
+   end
+   local function insert_after_quest(list, change)
+      for i = #list, 1, -1 do
+         if (list[i].name == "The Quest") then
+            local new = copy(list[i]);
+            for key, value in pairs(change) do
+               new[key] = value;
+            end
+            list[i + 1] = new;
+            return;
+         end
+         list[i + 1] = list[i];
+      end
+   end
+
+   insert_after_quest(dungeon[1].branches, { range = 6 });
+   insert_after_quest(dungeon, {});
+end

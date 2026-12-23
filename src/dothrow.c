@@ -2073,7 +2073,7 @@ tmiss(struct obj *obj, struct monst *mon, boolean maybe_wakeup)
 #define special_obj_hits_leader(obj, mon) \
     ((is_quest_artifact(obj) || objects[obj->otyp].oc_unique    \
       || (obj->otyp == FAKE_AMULET_OF_YENDOR && !obj->known))   \
-     && mon->m_id == svq.quest_status.leader_m_id)
+     && is_own_quest_leader(mon))
 
 /* whether or not object should be destroyed when it hits its target */
 boolean

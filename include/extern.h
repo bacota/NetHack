@@ -1417,7 +1417,7 @@ extern void heroes_create(int);
 extern void heroes_share_knowledge(void);
 extern void heroes_forget_level(void);
 extern boolean hero_has_new_role(void);
-extern const struct Role *quest_role(d_level *) NONNULLARG1;
+extern int heroes_different_roles(void);
 extern genericptr_t hero_state_ptr(int, genericptr_t) NONNULL;
 #ifdef NH_TESTSEED
 extern void hero_swap_test(void);
@@ -2124,6 +2124,7 @@ extern boolean can_hide_under_obj(struct obj *);
 /* ### monst.c ### */
 
 extern void monst_globals_init(void);
+extern void reset_permonst(int);
 
 /* ### mplayer.c ### */
 
@@ -2786,9 +2787,24 @@ extern void free_epri(struct monst *) NONNULLARG1;
 
 /* ### quest.c ### */
 
+extern struct role_quest *quest_of_dungeon(xint16);
+extern struct role_quest *own_quest(void);
+extern struct role_quest *current_quest(void);
+extern boolean is_quest_visitor(void);
+extern const struct Role *quest_role(struct role_quest *);
+extern struct role_quest *quest_with_monster(int, int);
+extern struct role_quest *quest_led_by(struct monst *) NONNULLARG1;
+extern boolean is_quest_leader(struct monst *) NONNULLARG1;
+extern boolean is_own_quest_leader(struct monst *) NONNULLARG1;
+extern void quest_leader_setup(struct role_quest *) NONNULLARG1;
+extern void quest_nemesis_setup(struct role_quest *) NONNULLARG1;
+extern void quest_level_setup(void);
+extern boolean quest_needs_monster(int);
+extern branch *quest_branch(struct role_quest *) NONNULL NONNULLARG1;
+extern boolean at_quest_entrance(void);
 extern void onquest(void);
-extern void nemdead(void);
-extern void leaddead(void);
+extern void nemdead(struct monst *) NONNULLARG1;
+extern void leaddead(struct monst *) NONNULLARG1;
 extern void artitouch(struct obj *) NONNULLARG1;
 extern boolean ok_to_quest(void);
 extern void leader_speaks(struct monst *) NONNULLARG1;

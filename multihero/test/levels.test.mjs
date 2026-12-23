@@ -4,58 +4,14 @@ import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { buildEngine } from './lib/build.mjs';
-import { Scene } from './lib/scene.mjs';
+import {
+    LEVEL_TELEPORT, OPTIONS, SHOW_MAP, TELEPORT, goTo, goToNamed, levelOf, mapOf, sceneTest, toStairs, turnOf,
+} from './lib/wizard.mjs';
 
 let build;
 before(async () => { build = await buildEngine({ name: 'current' }); });
 
-// one scene, which must not leave an entry in the paniclog
-function scene(name, run, options = {}) {
-    test(name, async () => {
-        const s = await Scene.start({ build, ...options });
-        try {
-            await run(s);
-            assert.equal(await s.panics(), '');
-            assert.ok(!s.result || s.result.code === 0, `the engine crashed: ${JSON.stringify(s.result)}`);
-        } finally {
-            await s.stop();
-        }
-    });
-}
-
-const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,time,!safe_wait';
-const LEVEL_TELEPORT = '\x16';
-const TELEPORT = '\x14';
-const SHOW_MAP = '\x06';
-
-const levelOf = (s, hero) => Number(/Dlvl:(\d+)/.exec(s.screen(hero))[1]);
-const turnOf = (s, hero) => Number(/T:(\d+)/.exec(s.screen(hero))[1]);
-// only the map, without messages and status
-const mapOf = (s, hero) => s.screen(hero).split('\n').slice(1, 22).join('\n');
-
-async function goTo(s, hero, level) {
-    await s.play(hero, LEVEL_TELEPORT, [[/To what level/, `${level}\n`]]);
-    assert.equal(levelOf(s, hero), level, s.screen(hero));
-}
-
-// go to a level by its name in the menu
-async function goToNamed(s, hero, name) {
-    const choose = (text) => new RegExp(`(\\w) - (?:\\W|\\d)*${name}:`).exec(text)?.[1] ?? '>';
-    await s.play(hero, LEVEL_TELEPORT, [
-        [/To what level/, '?\n'],
-        [/\(\d+ of \d+\)|\(end\)/, (text) => (/ - /.test(text) ? choose(text) : '\n')],
-        [/Die\?|teleport to a cursed/, 'n'],
-    ]);
-}
-
-// teleport to the stairs down
-async function toStairs(s, hero) {
-    await s.play(hero, SHOW_MAP);
-    await s.play(hero, TELEPORT, [[/teleported\?|For instructions/, '>.']]);
-    s.forget();
-    await s.play(hero, ':');
-    assert.match(s.heard(hero), /staircase down/, s.screen(hero));
-}
+const scene = (name, run, options) => sceneTest({ name, run, options, build: () => build });
 
 // is a character on the map next to a hero?
 async function isNextTo(s, hero, char) {

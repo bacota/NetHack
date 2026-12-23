@@ -10,6 +10,8 @@
 
 #define Not_firsttime (on_level(&u.uz0, &u.uz))
 #define Qstat(x) (svq.quest_status.x)
+#define nquests (svd.dungeon_topology.d_nquests)
+#define quests (svd.dungeon_topology.d_quests)
 
 staticfn void on_start(void);
 staticfn void on_locate(void);
@@ -21,6 +23,176 @@ staticfn void chat_with_leader(struct monst *);
 staticfn void chat_with_nemesis(void);
 staticfn void chat_with_guardian(void);
 staticfn void prisoner_speaks(struct monst *);
+staticfn boolean is_quest_stranger(struct monst *) NONNULLARG1;
+
+/* the quest that a dungeon belongs to; Null if it is no quest */
+struct role_quest *
+quest_of_dungeon(xint16 dnum)
+{
+    int i;
+
+    for (i = 0; i < nquests; ++i)
+        if (quests[i].dnum == dnum)
+            return &quests[i];
+    return (struct role_quest *) 0;
+}
+
+/* the quest for the active hero's role */
+struct role_quest *
+own_quest(void)
+{
+    int i;
+
+    for (i = 1; i < nquests; ++i)
+        if (roles[quests[i].role].mnum == gu.urole.mnum)
+            return &quests[i];
+    return &quests[0];
+}
+
+/* the quest that the active hero is in, or else their own */
+struct role_quest *
+current_quest(void)
+{
+    struct role_quest *quest = quest_of_dungeon(u.uz.dnum);
+
+    return quest ? quest : own_quest();
+}
+
+/* is the active hero in the quest of another role?  Nobody there expects
+   anything of them, and they can't get past the first level. */
+boolean
+is_quest_visitor(void)
+{
+    return (boolean) (In_quest(&u.uz) && current_quest() != own_quest());
+}
+
+/* the role that a quest is for */
+const struct Role *
+quest_role(struct role_quest *quest)
+{
+    /* roles[] lacks what role_init() has filled in */
+    return (quest == own_quest()) ? &gu.urole : &roles[quest->role];
+}
+
+/* the quest whose leader, nemesis or guardians are of type 'mndx'; the
+   current one if more than one has them */
+struct role_quest *
+quest_with_monster(int msound, int mndx)
+{
+    struct role_quest *quest = current_quest();
+    const struct Role *role;
+    int i;
+
+    for (i = -1; i < nquests; ++i) {
+        if (i >= 0)
+            quest = &quests[i];
+        role = &roles[quest->role];
+        if (mndx == ((msound == MS_LEADER) ? role->ldrnum
+                     : (msound == MS_NEMESIS) ? role->neminum
+                       : role->guardnum))
+            return quest;
+    }
+    return (struct role_quest *) 0;
+}
+
+/* the quest that a monster is the leader of, whatever they look like */
+struct role_quest *
+quest_led_by(struct monst *mtmp)
+{
+    int i;
+
+    for (i = 0; i < nquests; ++i)
+        if (mtmp->m_id == quests[i].leader_m_id)
+            return &quests[i];
+    return (struct role_quest *) 0;
+}
+
+boolean
+is_quest_leader(struct monst *mtmp)
+{
+    return (boolean) (quest_led_by(mtmp) != 0);
+}
+
+boolean
+is_own_quest_leader(struct monst *mtmp)
+{
+    return (boolean) (mtmp->m_id == own_quest()->leader_m_id);
+}
+
+/* the types of leader and nemesis become what they are in this game */
+void
+quest_leader_setup(struct role_quest *quest)
+{
+    struct permonst *pm = &mons[roles[quest->role].ldrnum];
+
+    pm->msound = MS_LEADER;
+    pm->mflags2 |= (M2_PEACEFUL);
+    pm->mflags3 |= M3_CLOSE;
+    pm->maligntyp = quest->align * 3;
+}
+
+void
+quest_nemesis_setup(struct role_quest *quest)
+{
+    struct permonst *pm = &mons[roles[quest->role].neminum];
+
+    pm->msound = MS_NEMESIS;
+    pm->mflags2 &= ~(M2_PEACEFUL);
+    pm->mflags2 |= (M2_NASTY | M2_STALK | M2_HOSTILE);
+    pm->mflags3 &= ~(M3_CLOSE);
+    pm->mflags3 |= M3_WANTSARTI | M3_WAITFORU;
+}
+
+/* The Master of Thieves leads the quest of the Rogues and is the nemesis of
+   the Tourists.  With both roles in one game, it depends on the level which
+   of them he is: the nemesis in the Tourists' quest, and the leader elsewhere.
+   Called when another level becomes the one in memory. */
+void
+quest_level_setup(void)
+{
+    const struct Role *role;
+    int i, j;
+
+    for (i = 0; i < nquests; ++i)
+        for (j = 0; j < nquests; ++j) {
+            role = &roles[quests[j].role];
+            if (role->ldrnum != roles[quests[i].role].neminum)
+                continue;
+            reset_permonst(role->ldrnum);
+            if (u.uz.dnum == quests[i].dnum)
+                quest_nemesis_setup(&quests[i]);
+            else
+                quest_leader_setup(&quests[j]);
+        }
+}
+
+/* may a level that is being made have a unique monster though there has been
+   one already?  See quest_level_setup(). */
+boolean
+quest_needs_monster(int mndx)
+{
+    struct role_quest *quest = quest_of_dungeon(u.uz.dnum);
+
+    return (boolean) (nquests > 1 && quest && gi.in_mklev
+                      && ((Is_qstart(&u.uz)
+                           && mndx == roles[quest->role].ldrnum)
+                          || (Is_nemesis(&u.uz)
+                              && mndx == roles[quest->role].neminum)));
+}
+
+/* the way into a quest; 'end2' is in the quest */
+branch *
+quest_branch(struct role_quest *quest)
+{
+    return dungeon_branch(svd.dungeons[quest->dnum].dname);
+}
+
+/* is the active hero on the level where one can enter their quest? */
+boolean
+at_quest_entrance(void)
+{
+    return on_level(&u.uz, &quest_branch(own_quest())->end1);
+}
 
 staticfn void
 on_start(void)
@@ -43,7 +215,7 @@ on_locate(void)
        make sense when arriving on the level from above */
     boolean from_above = (u.uz0.dlevel < u.uz.dlevel);
 
-    if (Qstat(killed_nemesis)) {
+    if (own_quest()->killed_nemesis) {
         return;
     } else if (!Qstat(first_locate)) {
         if (from_above)
@@ -61,7 +233,7 @@ on_locate(void)
 staticfn void
 on_goal(void)
 {
-    if (Qstat(killed_nemesis)) {
+    if (own_quest()->killed_nemesis) {
         return;
     } else if (!Qstat(made_goal)) {
         qt_pager("goal_first");
@@ -89,6 +261,11 @@ on_goal(void)
 void
 onquest(void)
 {
+    if (is_quest_visitor()) {
+        if (u.uz0.dnum != u.uz.dnum)
+            You("have a feeling that somebody else is expected here.");
+        return;
+    }
     if (u.uevent.qcompleted || Not_firsttime)
         return;
     if (!Is_special(&u.uz))
@@ -103,19 +280,36 @@ onquest(void)
     return;
 }
 
+/* A nemesis has died.  All who have been after them and are here see it. */
 void
-nemdead(void)
+nemdead(struct monst *mtmp)
 {
-    if (!Qstat(killed_nemesis)) {
-        Qstat(killed_nemesis) = TRUE;
-        qt_pager("killed_nemesis");
-    }
+    struct role_quest *quest = quest_with_monster(MS_NEMESIS,
+                                                  monsndx(mtmp->data));
+    int i, was_active = gh.active_hero;
+
+    if (!quest)
+        quest = own_quest(); /* only possible in wizard mode */
+    if (quest->killed_nemesis)
+        return;
+    quest->killed_nemesis = TRUE;
+    for_each_hero_here(i)
+        if (own_quest() == quest)
+            qt_pager("killed_nemesis");
+    hero_switch(was_active);
 }
 
+/* the active hero has killed a leader, or somebody else has */
 void
-leaddead(void)
+leaddead(struct monst *mtmp)
 {
-    if (!Qstat(killed_leader)) {
+    struct role_quest *quest = quest_with_monster(MS_LEADER,
+                                                  monsndx(mtmp->data));
+
+    if (!quest)
+        quest = own_quest(); /* only possible in wizard mode */
+    quest->killed_leader = TRUE;
+    if (quest == own_quest() && !Qstat(killed_leader)) {
         Qstat(killed_leader) = TRUE;
         /* TODO: qt_pager("killed_leader"); ? */
     }
@@ -139,8 +333,10 @@ artitouch(struct obj *obj)
 boolean
 ok_to_quest(void)
 {
+    if (is_quest_visitor())
+        return FALSE;
     return (boolean) (((Qstat(got_quest) || Qstat(got_thanks))
-                       && is_pure(FALSE) > 0) || Qstat(killed_leader));
+                       && is_pure(FALSE) > 0) || own_quest()->killed_leader);
 }
 
 staticfn boolean
@@ -190,7 +386,7 @@ expulsion(boolean seal)
     struct trap *t;
     int portal_flag = u.uevent.qexpelled ? UTOTYPE_NONE : UTOTYPE_PORTAL;
 
-    br = dungeon_branch("The Quest");
+    br = quest_branch(current_quest());
     dest = (br->end1.dnum == u.uz.dnum) ? &br->end2 : &br->end1;
     if (seal)
         portal_flag |= UTOTYPE_RMPORTAL;
@@ -441,7 +637,7 @@ staticfn void
 chat_with_guardian(void)
 {
     /*  These guys/gals really don't have much to say... */
-    if (u.uhave.questart && Qstat(killed_nemesis))
+    if (u.uhave.questart && own_quest()->killed_nemesis)
         qt_pager("guardtalk_after");
     else
         qt_pager("guardtalk_before");
@@ -469,10 +665,39 @@ prisoner_speaks(struct monst *mtmp)
     return;
 }
 
+/* somebody of another role's quest, or a second one like them */
+staticfn boolean
+is_quest_stranger(struct monst *mtmp)
+{
+    int msound = mtmp->data->msound;
+
+    if (gh.nheroes == 1)
+        return FALSE;
+    if (is_quest_leader(mtmp))
+        return !is_own_quest_leader(mtmp);
+    return ((msound == MS_LEADER || msound == MS_NEMESIS
+             || msound == MS_GUARDIAN)
+            && (msound == MS_LEADER
+                || quest_with_monster(msound, monsndx(mtmp->data))
+                   != own_quest()));
+}
+
 void
 quest_chat(struct monst *mtmp)
 {
-    if (mtmp->m_id == Qstat(leader_m_id)) {
+    if (is_quest_stranger(mtmp)) {
+        struct role_quest *quest = quest_led_by(mtmp);
+
+        if (quest && mtmp->mpeaceful) {
+            SetVoice(mtmp, 0, 80, 0);
+            verbalize("It is %s that I am waiting for, not you.",
+                      an(roles[quest->role].name.m));
+        } else {
+            pline("%s has nothing to say to you.", Monnam(mtmp));
+        }
+        return;
+    }
+    if (is_own_quest_leader(mtmp)) {
         chat_with_leader(mtmp);
         /* leader might have become pissed during the chat */
         if (Qstat(pissed_off))
@@ -494,7 +719,9 @@ quest_chat(struct monst *mtmp)
 void
 quest_talk(struct monst *mtmp)
 {
-    if (mtmp->m_id == Qstat(leader_m_id)) {
+    if (is_quest_stranger(mtmp))
+        return;
+    if (is_own_quest_leader(mtmp)) {
         leader_speaks(mtmp);
         return;
     }
@@ -519,5 +746,7 @@ quest_stat_check(struct monst *mtmp)
 
 #undef Not_firsttime
 #undef Qstat
+#undef nquests
+#undef quests
 
 /*quest.c*/

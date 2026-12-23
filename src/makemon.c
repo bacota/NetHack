@@ -9,7 +9,8 @@
    of the corresponding role; that isn't so for some roles (tourist
    for instance) but is for the priests and monks we use it for... */
 #define quest_mon_represents_role(mptr, role_pm) \
-    (mptr->mlet == S_HUMAN && Role_if(role_pm)   \
+    (mptr->mlet == S_HUMAN                                          \
+     && quest_role(current_quest())->mnum == (role_pm)              \
      && (mptr->msound == MS_LEADER || mptr->msound == MS_NEMESIS))
 
 staticfn boolean uncommon(int);
@@ -1151,6 +1152,7 @@ makemon(
 {
     struct monst *mtmp;
     struct monst fakemon;
+    struct role_quest *quest = (struct role_quest *) 0;
     coord cc;
     int mndx, mcham, ct, mitem;
     boolean femaleok, maleok,
@@ -1250,8 +1252,10 @@ makemon(
     fmon = mtmp;
     mtmp->m_id = next_ident();
     set_mon_data(mtmp, ptr); /* mtmp->data = ptr; */
-    if (ptr->msound == MS_LEADER && quest_info(MS_LEADER) == mndx)
-        svq.quest_status.leader_m_id = mtmp->m_id;
+    if (ptr->msound == MS_LEADER || ptr->msound == MS_NEMESIS)
+        quest = quest_with_monster(ptr->msound, mndx);
+    if (quest && ptr->msound == MS_LEADER)
+        quest->leader_m_id = mtmp->m_id;
     mtmp->mnum = mndx;
 
     /* set up level and hit points */
@@ -1267,10 +1271,9 @@ makemon(
     /* leader and nemesis gender is usually hardcoded in mons[],
        but for ones which can be random, it has already been chosen
        (in role_init(), for possible use by the quest pager code) */
-    else if (ptr->msound == MS_LEADER && quest_info(MS_LEADER) == mndx)
-        mtmp->female = svq.quest_status.ldrgend;
-    else if (ptr->msound == MS_NEMESIS && quest_info(MS_NEMESIS) == mndx)
-        mtmp->female = svq.quest_status.nemgend;
+    else if (quest)
+        mtmp->female = (ptr->msound == MS_LEADER) ? quest->ldrgend
+                                                  : quest->nemgend;
 
     /* female used to be set randomly here even for neuters on the
        grounds that it was ignored, but after corpses were changed to
@@ -1663,7 +1666,7 @@ rndmonst_adj(int minadj, int maxadj)
     int weight, totalweight, selected_mndx, zlevel, minmlev, maxmlev;
     boolean elemlevel, upper;
 
-    if (u.uz.dnum == quest_dnum && rn2(7) && (ptr = qt_montype()) != 0)
+    if (In_quest(&u.uz) && rn2(7) && (ptr = qt_montype()) != 0)
         return ptr;
 
     zlevel = level_difficulty();

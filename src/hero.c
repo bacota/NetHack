@@ -106,8 +106,7 @@
  *               exclusion_zones, bbubbles, xmin, xmax, ymin, ymax, omoves
  *      game:    branches, bases, dungeons (but see dunlev_ureached below),
  *               dungeon_topology, hackpid, level_info, moves, mvitals,
- *               n_dgns, nhuuid, oracle_*, pl_fruit, quest_status,
- *               sp_levchn, tune, timer_id, wreserve, wtreserved
+ *               n_dgns, nhuuid, oracle_*, pl_fruit, sp_levchn, tune, timer_id, wreserve, wtreserved
  *
  * and variables in other files, unless they are constant or a buffer for the
  * result of a function:
@@ -337,6 +336,7 @@ core_hero_state(hero_state_fn fn)
 {
     /* the hero */
     HERO_STATE(u);
+    HERO_STATE(svq.quest_status);
     HERO_STATE(gy.youmonst);
     HERO_STATE(ubirthday);
     HERO_STATE(gu.urole);
@@ -1904,12 +1904,21 @@ hero_has_new_role(void)
     return TRUE;
 }
 
-/* whose quest a level belongs to.  There is only one so far, for the role of
-   the first hero. */
-const struct Role *
-quest_role(d_level *lev UNUSED)
+/* how many different roles the heroes up to the active one have */
+int
+heroes_different_roles(void)
 {
-    return &HERO(0, struct Role, gu.urole);
+    int i, j, n = 0;
+
+    for (i = 0; i <= gh.active_hero; ++i) {
+        for (j = 0; j < i; ++j)
+            if (HERO(i, struct Role, gu.urole).mnum
+                == HERO(j, struct Role, gu.urole).mnum)
+                break;
+        if (j == i)
+            ++n;
+    }
+    return n;
 }
 
 /* make hero i the active one, and theirs the level in memory; prints nothing
@@ -1960,8 +1969,10 @@ hero_switch(int i)
     /* a disguised monster only blocks the view of those who can see it */
     if (dest.dlevel && (!same_level || saw_invisible != (See_invisible != 0)))
         set_mimic_blocking();
-    if (!same_level)
+    if (!same_level) {
         oinit(); /* which gems there are depends on the depth */
+        quest_level_setup();
+    }
 }
 
 void

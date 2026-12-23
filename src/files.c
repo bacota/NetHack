@@ -793,7 +793,8 @@ set_bonesfile_name(char *file, d_level *lev)
     /* when this naming scheme was adopted, 'filecode' was one letter;
        3.3.0 turned it into a three letter string for quest levels */
     Sprintf(dptr, "%c%s", svd.dungeons[lev->dnum].boneid,
-            In_quest(lev) ? gu.urole.filecode : "0");
+            In_quest(lev) ? quest_role(quest_of_dungeon(lev->dnum))->filecode
+                          : "0");
     if ((sptr = Is_special(lev)) != 0)
         Sprintf(eos(dptr), ".%c", sptr->boneid);
     else

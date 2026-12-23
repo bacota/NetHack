@@ -202,7 +202,7 @@ stairs_description(
         /* ordinary stairs or branch stairs to not-yet-visited branch */
         Sprintf(outbuf, "%s %s", stairs, updown);
         if (sway->u_traversed) {
-            boolean specialdepth = (tolev.dnum == quest_dnum
+            boolean specialdepth = (In_quest(&tolev)
                                     || single_level_branch(&tolev)); /* knox */
             int to_dlev = specialdepth ? dunlev(&tolev) : depth(&tolev);
 

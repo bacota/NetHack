@@ -129,9 +129,13 @@ typedef struct branch {
 #define Is_rogue_level(x)   (Lcheck(x, &rogue_level))
 #define Is_stronghold(x)    (Lcheck(x, &stronghold_level))
 #define Is_bigroom(x)       (Lcheck(x, &bigroom_level))
-#define Is_qstart(x)        (Lcheck(x, &qstart_level))
-#define Is_qlocate(x)       (Lcheck(x, &qlocate_level))
-#define Is_nemesis(x)       (Lcheck(x, &nemesis_level))
+/* of any role's quest */
+#define Is_qstart(x) \
+    (In_quest(x) && Lcheck(x, &quest_of_dungeon((x)->dnum)->start))
+#define Is_qlocate(x) \
+    (In_quest(x) && Lcheck(x, &quest_of_dungeon((x)->dnum)->locate))
+#define Is_nemesis(x) \
+    (In_quest(x) && Lcheck(x, &quest_of_dungeon((x)->dnum)->nemesis))
 #define Is_knox(x)          (Lcheck(x, &knox_level))
 #define Is_mineend_level(x) (Lcheck(x, &mineend_level))
 #define Is_sokoend_level(x) (Lcheck(x, &sokoend_level))

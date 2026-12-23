@@ -555,7 +555,7 @@ pm_to_cham(int mndx)
      || is_reviver((mon)->data)                                          \
         /* normally quest leader will be unique, */                      \
         /* but he or she might have been polymorphed  */                 \
-     || (mon)->m_id == svq.quest_status.leader_m_id                       \
+     || is_quest_leader(mon)                                              \
         /* special cancellation handling for these */                    \
      || (dmgtype((mon)->data, AD_SEDU) || dmgtype((mon)->data, AD_SSEX)))
 
@@ -2819,14 +2819,14 @@ m_detach(
        away without having been killed */
     if (due_to_death) {
         if (mtmp->data->msound == MS_NEMESIS) {
-            nemdead();
+            nemdead(mtmp);
             /* The Archeologist, Caveman, and Priest quest texts describe
                the nemesis's body creating noxious fumes/gas when killed. */
             if (stinky_nemesis(mtmp))
                 nemesis_stinks(mx, my);
         }
         if (mtmp->data->msound == MS_LEADER)
-            leaddead();
+            leaddead(mtmp);
         /* release (drop onto map) all objects carried by mtmp; assumes that
            mtmp->mx,my contains the appropriate location */
         relobj(mtmp, 1, FALSE); /* drop mtmp->minvent, issue newsym(mx,my) */
@@ -3130,7 +3130,7 @@ logdeadmon(struct monst *mtmp, int mndx)
 staticfn void
 anger_quest_guardians(struct monst *mtmp)
 {
-    if (mtmp->data == &mons[gu.urole.guardnum])
+    if (mtmp->data == &mons[quest_info(MS_GUARDIAN)])
         setmangry(mtmp, TRUE);
 }
 
@@ -3140,13 +3140,14 @@ void
 mondead(struct monst *mtmp)
 {
     struct permonst *mptr;
+    struct role_quest *quest;
     boolean be_sad;
     int mndx;
+
     if (hero_of_proxy(mtmp) >= 0) {
         hero_struck_down(mtmp, DIED);
         return;
     }
-
 
     /* potential pet message; always clear global flag */
     be_sad = iflags.sad_feeling;
@@ -3200,8 +3201,8 @@ mondead(struct monst *mtmp)
         svm.mvitals[mndx].died++;
 
     /* if it's a (possibly polymorphed) quest leader, mark him as dead */
-    if (mtmp->m_id == svq.quest_status.leader_m_id)
-        svq.quest_status.leader_is_dead = TRUE;
+    if ((quest = quest_led_by(mtmp)) != 0)
+        quest->leader_is_dead = TRUE;
 #ifdef MAIL_STRUCTURES
     /* if the mail daemon dies, no more mail delivery.  -3. */
     if (mndx == PM_MAIL_DAEMON)
@@ -3778,12 +3779,17 @@ xkilled(
     newexplevel(); /* will decide if you go up */
 
     /* adjust alignment points */
-    if (mtmp->m_id == svq.quest_status.leader_m_id) { /* REAL BAD! */
+    if (is_own_quest_leader(mtmp)) { /* REAL BAD! */
         adjalign(-(u.ualign.record + (int) ALIGNLIM / 2));
         u.ugangr += 7; /* instantly become "extremely" angry */
         change_luck(-20);
         pline("That was %sa bad idea...",
               u.uevent.qcompleted ? "probably " : "");
+        if (!svc.context.mon_moving)
+            iter_mons(anger_quest_guardians);
+    } else if (is_quest_leader(mtmp)) { /* somebody else's */
+        if (mtmp->mpeaceful)
+            adjalign(-5);
         if (!svc.context.mon_moving)
             iter_mons(anger_quest_guardians);
     } else if (mdat->msound == MS_NEMESIS) { /* Real good! */
@@ -4319,7 +4325,7 @@ peacefuls_respond(struct monst *mtmp)
                        own quest guardians */
                     if (mon->isshk || mon->ispriest
                         || (mon->data == &mons[quest_info(MS_LEADER)]
-                            && mtmp->data != &mons[gu.urole.guardnum])) {
+                            && mtmp->data != &mons[quest_info(MS_GUARDIAN)])) {
                         if (exclaimed)
                             pline_mon(mon, "%s%s", buf, " then shrugs.");
                         continue;
@@ -4327,7 +4333,7 @@ peacefuls_respond(struct monst *mtmp)
 
                     if (mon->data->mlevel < rn2(10)
                         /* don't have quest guardians turn to flee */
-                        && (mon->data != &mons[gu.urole.guardnum])) {
+                        && (mon->data != &mons[quest_info(MS_GUARDIAN)])) {
                         alreadyfleeing = (mon->mflee || mon->mfleetim);
                         monflee(mon, rn2(50) + 25, TRUE, !exclaimed);
                         if (exclaimed) {
@@ -5105,7 +5111,7 @@ staticfn boolean
 isspecmon(struct monst *mon)
 {
     return (mon->isshk || mon->ispriest || mon->isgd
-            || mon->m_id == svq.quest_status.leader_m_id);
+            || is_quest_leader(mon));
 }
 
 /* restrict certain special monsters (shopkeepers, aligned priests,

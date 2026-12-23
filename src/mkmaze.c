@@ -691,7 +691,8 @@ fixup_special(void)
                 set_corpsenm(otmp, rndmonnum());
             }
         }
-    } else if (Role_if(PM_CLERIC) && In_quest(&u.uz)) {
+    } else if (In_quest(&u.uz)
+               && quest_role(current_quest())->mnum == PM_CLERIC) {
         /* less chance for undead corpses (lured from lower morgues) */
         svl.level.flags.graveyard = 1;
     } else if (Is_stronghold(&u.uz)) {

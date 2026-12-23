@@ -1981,6 +1981,7 @@ role_init(void)
 {
     int alignmnt;
     struct permonst *pm;
+    struct role_quest *quest = (struct role_quest *) 0;
     boolean is_new_role;
 
     /* Strip the role letter out of the player name.
@@ -2026,17 +2027,22 @@ role_init(void)
     gu.urace = races[flags.initrace];
     /* heroes of the same role share a quest, made for the first of them */
     is_new_role = hero_has_new_role();
+    if (is_new_role) {
+        int nquests = heroes_different_roles();
+
+        svd.dungeon_topology.d_nquests = nquests;
+        quest = &svd.dungeon_topology.d_quests[nquests - 1];
+        quest->role = flags.initrole;
+        quest->align = alignmnt;
+    }
 
     /* Fix up the quest leader */
     if (is_new_role && gu.urole.ldrnum != NON_PM) {
+        quest_leader_setup(quest);
         pm = &mons[gu.urole.ldrnum];
-        pm->msound = MS_LEADER;
-        pm->mflags2 |= (M2_PEACEFUL);
-        pm->mflags3 |= M3_CLOSE;
-        pm->maligntyp = alignmnt * 3;
         /* if gender is random, we choose it now instead of waiting
            until the leader monster is created */
-        svq.quest_status.ldrgend =
+        quest->ldrgend =
             is_neuter(pm) ? 2 : is_female(pm) ? 1 : is_male(pm)
                                                         ? 0
                                                         : (rn2(100) < 50);
@@ -2051,16 +2057,12 @@ role_init(void)
 
     /* Fix up the quest nemesis */
     if (is_new_role && gu.urole.neminum != NON_PM) {
+        quest_nemesis_setup(quest);
         pm = &mons[gu.urole.neminum];
-        pm->msound = MS_NEMESIS;
-        pm->mflags2 &= ~(M2_PEACEFUL);
-        pm->mflags2 |= (M2_NASTY | M2_STALK | M2_HOSTILE);
-        pm->mflags3 &= ~(M3_CLOSE);
-        pm->mflags3 |= M3_WANTSARTI | M3_WAITFORU;
         /* if gender is random, we choose it now instead of waiting
            until the nemesis monster is created */
-        svq.quest_status.nemgend = is_neuter(pm) ? 2 : is_female(pm) ? 1
-                                   : is_male(pm) ? 0 : (rn2(100) < 50);
+        quest->nemgend = is_neuter(pm) ? 2 : is_female(pm) ? 1
+                         : is_male(pm) ? 0 : (rn2(100) < 50);
     }
 
     /* Fix up the god names */

@@ -699,6 +699,7 @@ rest_hero(NHFILE *nhfp)
 #endif
     for (i = 0; i < (MAXSPELL + 1); ++i)
         Sfi_spell(nhfp, &svs.spl_book[i], "gamestate-spl_book");
+    Sfi_q_score(nhfp, &svq.quest_status, "gamestate-quest_status");
     restore_artifact_knowledge(nhfp);
     restore_type_knowledge(nhfp);
     restore_overview(nhfp);
@@ -717,7 +718,7 @@ rest_heroes(NHFILE *nhfp, int nheroes, int saved_active)
 
 #ifndef SFCTOOL
     boolean is_debug = wizard, is_explore = discover;
-    struct q_score quest_status = svq.quest_status;
+    struct dgn_topology topology = svd.dungeon_topology;
 
     heroes_share_knowledge(); /* for the numbers of tiles */
 #endif
@@ -735,7 +736,8 @@ rest_heroes(NHFILE *nhfp, int nheroes, int saved_active)
         wizard = is_debug, discover = is_explore;
         if (i != saved_active) {
             role_init();
-            svq.quest_status = quest_status; /* it has chosen new genders */
+            /* it has chosen new genders for the leader and nemesis */
+            svd.dungeon_topology = topology;
         }
 #endif
         if (!extra.is_gone) {
@@ -750,6 +752,7 @@ rest_heroes(NHFILE *nhfp, int nheroes, int saved_active)
     }
 #ifndef SFCTOOL
     hero_exchange(saved_active);
+    quest_level_setup();
 #endif
 }
 

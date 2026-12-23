@@ -696,7 +696,7 @@ domonnoise(struct monst *mtmp)
     }
 
     /* leader might be poly'd; if he can still speak, give leader speech */
-    if (mtmp->m_id == svq.quest_status.leader_m_id && msound > MS_ANIMAL)
+    if (is_quest_leader(mtmp) && msound > MS_ANIMAL)
         msound = MS_LEADER;
     /* make sure it's your role's quest guardian; adjust if not */
     else if (msound == MS_GUARDIAN && ptr != &mons[gu.urole.guardnum])

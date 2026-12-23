@@ -4,7 +4,7 @@ A server that runs NetHack games and a client for the browser. The design is
 in `DEVEL/multihero-plan.md`; it is being built in stages.
 
 A game has one to six heroes, each played in a browser of their own. **With
-more than one, it is not finished yet**: shops and quests don't know yet that
+more than one, it is not finished yet**: shops don't know yet that
 there are several heroes.
 
 Heroes can go their own ways, and are all in the same turn wherever they are.

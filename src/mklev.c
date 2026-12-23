@@ -1277,7 +1277,7 @@ makelevel(void)
     } else if (svd.dungeons[u.uz.dnum].fill_lvl[0]) {
         makemaz(svd.dungeons[u.uz.dnum].fill_lvl);
     } else if (In_quest(&u.uz)) {
-        const char *filecode = quest_role(&u.uz)->filecode;
+        const char *filecode = quest_role(current_quest())->filecode;
         char fillname[9];
         s_level *loc_lev;
 
