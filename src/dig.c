@@ -798,7 +798,14 @@ digactualhole(coordxy x, coordxy y, struct monst *madeby, int ttyp)
                 pay_for_damage("ruin", FALSE);
             if (newobjs)
                 impact_drop((struct obj *) 0, x, y, 0);
-            if (mtmp) {
+            if (mtmp && hero_of_proxy(mtmp) >= 0) {
+                struct hero_visit visit;
+
+                /* another hero, who may be able to fly and so on */
+                hero_visit(&visit, hero_of_proxy(mtmp));
+                fall_through(TRUE, 0);
+                hero_visit_end(&visit);
+            } else if (mtmp) {
                 /*[don't we need special sokoban handling here?]*/
                 if (!grounded(mtmp->data)
                     || (mtmp->wormno && count_wsegs(mtmp) > 5)

@@ -157,7 +157,9 @@ DISABLE_WARNING_FORMAT_NONLITERAL
 int
 wiz_makemap(void)
 {
-    if (wizard) {
+    if (has_others_here()) {
+        pline("Other heroes need this level.");
+    } else if (wizard) {
         boolean was_in_W_tower = In_W_tower(u.ux, u.uy, &u.uz);
 
         makemap_prepost(TRUE, was_in_W_tower);
@@ -165,6 +167,8 @@ wiz_makemap(void)
            angel on Astral or setting off alarm on Ft.Ludios are handled
            by goto_level(do.c) so won't occur for replacement levels */
         mklev();
+        if (gh.nheroes > 1)
+            heroes_forget_level();
         makemap_prepost(FALSE, was_in_W_tower);
     } else {
         pline(unavailcmd, ecname_from_fn(wiz_makemap));

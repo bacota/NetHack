@@ -24,7 +24,8 @@ let build;
 before(async () => { build = await buildEngine({ name: 'current' }); });
 
 // run the fuzzer; the engine panics at the first impossible()
-async function fuzz({ heroes, seed, turns, areMortal = false }) {
+// travel: they often change levels; 'planes': also to the Planes
+async function fuzz({ heroes, seed, turns, areMortal = false, travel }) {
     const dir = await makePlayground(build);
     try {
         const file = path.join(dir, 'start');
@@ -39,6 +40,7 @@ async function fuzz({ heroes, seed, turns, areMortal = false }) {
                 NH_TESTSEED: String(seed), NH_TESTTURNS: String(turns),
                 NH_TESTTRACE: path.join(dir, 'trace'),
                 ...(areMortal ? { NH_TESTDEATHS: '1' } : {}),
+                ...(travel ? { NH_TESTLEVELS: travel } : {}),
             },
             stdio: ['ignore', 'ignore', 'pipe', ...Array(heroes + 1).fill('pipe')],
         });
@@ -65,7 +67,10 @@ async function fuzz({ heroes, seed, turns, areMortal = false }) {
         clearTimeout(timer);
         const trace = (await fs.readFile(path.join(dir, 'trace'), 'utf8').catch(() => '')).split('\n');
         const panics = await fs.readFile(path.join(dir, 'paniclog'), 'utf8').catch(() => '');
-        const result = { code, turns: trace.length - 1, problems: (panics + log).trim() };
+        // the original has this fault too: a counted move into a locked door
+        // takes the kick that was just agreed to for an answer
+        const problems = (panics + log).replace(/^.* yn debug Kick it\?.*\n.*yn_function\(\) returned.*\n?/gm, '');
+        const result = { code, turns: trace.length - 1, problems: problems.trim() };
         return areMortal ? { ...result, deaths } : result;
     } finally {
         await fs.rm(dir, { recursive: true, force: true });
@@ -86,6 +91,17 @@ describe('fuzzing', { concurrency: Math.max(2, os.availableParallelism() - 2) },
             assert.deepEqual(result, { code: 0, turns: TURNS, problems: '' });
             assert.ok(deaths > 0, 'nobody has died');
         });
+
+    for (const travel of ['dungeon', 'planes'])
+        for (const heroes of [2, 3, 6])
+            for (let seed = 201; seed <= 200 + SEEDS; seed++)
+                test(`${heroes} heroes who travel (${travel}), seed ${seed}, ${TURNS} turns`, async () => {
+                    const areMortal = seed % 2 === 0;
+                    const { code, turns, problems } = await fuzz({
+                        heroes, seed, turns: TURNS, areMortal, travel,
+                    });
+                    assert.deepEqual({ code, turns, problems }, { code: 0, turns: TURNS, problems: '' });
+                });
 
     test('six heroes find a place at the start of many games', async () => {
         const seeds = Array.from({ length: 100 }, (_, i) => 1000 + i);

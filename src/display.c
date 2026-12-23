@@ -1552,6 +1552,8 @@ see_monsters(void)
             continue;
         if ((mon->mstate & MON_STILL_ARRIVING) != 0)
             continue;
+        if (!mon->mx) /* being moved by a bubble; see movebubbles() */
+            continue;
         newsym(mon->mx, mon->my);
         if (mon->wormno)
             see_wsegs(mon);

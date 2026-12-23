@@ -1614,7 +1614,7 @@ align_shift(struct permonst *ptr)
     static NEARDATA s_level *lev;
     int alshift;
 
-    if (oldmoves != svm.moves) {
+    if (oldmoves != svm.moves || gh.nheroes > 1) {
         lev = Is_special(&u.uz);
         oldmoves = svm.moves;
     }

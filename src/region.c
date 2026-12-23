@@ -319,7 +319,12 @@ add_region(NhRegion *reg)
                     && mtmp->mx == i && mtmp->my == j
 #endif
                     ) {
-                    add_mon_to_reg(reg, mtmp);
+                    int h = hero_of_proxy(mtmp);
+
+                    if (h >= 0)
+                        set_region_hero(reg, h);
+                    else
+                        add_mon_to_reg(reg, mtmp);
                 }
             }
             if (reg->visible) {
@@ -412,12 +417,15 @@ clear_regions(void)
 void
 run_regions(void)
 {
-    int i, j, k;
+    int h, i, j, k, was_active = gh.active_hero;
     int f_indx;
 
     /* reset some messaging variables */
-    gg.gas_cloud_diss_within = FALSE;
-    gg.gas_cloud_diss_seen = 0;
+    for_each_hero_here(h) {
+        gg.gas_cloud_diss_within = FALSE;
+        gg.gas_cloud_diss_seen = 0;
+    }
+    hero_switch(was_active);
 
     /* End of life ? */
     /* Do it backward because the array will be modified */
@@ -436,8 +444,13 @@ run_regions(void)
             gr.regions[i]->ttl--;
         /* Check if player is inside region */
         f_indx = gr.regions[i]->inside_f;
-        if (f_indx != NO_CALLBACK && hero_inside(gr.regions[i]))
-            (void) (*callbacks[f_indx])(gr.regions[i], (genericptr_t) 0);
+        if (f_indx != NO_CALLBACK) {
+            for_each_hero_here(h)
+                if (hero_inside(gr.regions[i]))
+                    (void) (*callbacks[f_indx])(gr.regions[i],
+                                                (genericptr_t) 0);
+            hero_switch(was_active);
+        }
         /* Check if any monster is inside region */
         if (f_indx != NO_CALLBACK) {
             for (j = 0; j < gr.regions[i]->n_monst; j++) {
@@ -456,20 +469,23 @@ run_regions(void)
         }
     }
 
-    if (gg.gas_cloud_diss_within) {
-        pline_The("gas cloud around you dissipates.");
-        /* normally won't see additional dissipation when within */
-        /* FIXME? this assumes that additional dissipation is close by */
-        if (u.xray_range <= 1)
+    for_each_hero_here(h) {
+        if (gg.gas_cloud_diss_within) {
+            pline_The("gas cloud around you dissipates.");
+            /* normally won't see additional dissipation when within */
+            /* FIXME? this assumes that additional dissipation is close by */
+            if (u.xray_range <= 1)
+                gg.gas_cloud_diss_seen = 0;
+            gg.gas_cloud_diss_within = FALSE;
+        }
+        if (gg.gas_cloud_diss_seen) {
+            You_see("%s gas cloud%s dissipate.",
+                    (gg.gas_cloud_diss_seen == 1) ? "a" : "some",
+                    plur(gg.gas_cloud_diss_seen));
             gg.gas_cloud_diss_seen = 0;
-        gg.gas_cloud_diss_within = FALSE;
+        }
     }
-    if (gg.gas_cloud_diss_seen) {
-        You_see("%s gas cloud%s dissipate.",
-                (gg.gas_cloud_diss_seen == 1) ? "a" : "some",
-                plur(gg.gas_cloud_diss_seen));
-        gg.gas_cloud_diss_seen = 0;
-    }
+    hero_switch(was_active);
 }
 
 /*
@@ -1044,7 +1060,7 @@ boolean
 expire_gas_cloud(genericptr_t p1, genericptr_t p2 UNUSED)
 {
     NhRegion *reg;
-    int damage, pass;
+    int damage, h, was_active = gh.active_hero;
     coordxy x, y;
 
     reg = (NhRegion *) p1;
@@ -1061,25 +1077,23 @@ expire_gas_cloud(genericptr_t p1, genericptr_t p2 UNUSED)
 
     /* The cloud no longer blocks vision.  cansee() checks shouldn't be made
        until all blocked spots have been unblocked, so we need two passes */
-    for (pass = 1; pass <= (Blind ? 1 : 2); ++pass) {
-        for (x = reg->bounding_box.lx; x <= reg->bounding_box.hx; x++) {
-            for (y = reg->bounding_box.ly; y <= reg->bounding_box.hy; y++) {
+    for (x = reg->bounding_box.lx; x <= reg->bounding_box.hx; x++)
+        for (y = reg->bounding_box.ly; y <= reg->bounding_box.hy; y++)
+            if (inside_region(reg, x, y) && !does_block(x, y, &levl[x][y]))
+                unblock_point(x, y);
+    for_each_hero_here(h) {
+        if (Blind || u.uswallow)
+            continue;
+        for (x = reg->bounding_box.lx; x <= reg->bounding_box.hx; x++)
+            for (y = reg->bounding_box.ly; y <= reg->bounding_box.hy; y++)
                 if (inside_region(reg, x, y)) {
-                    if (pass == 1) {
-                        if (!does_block(x, y, &levl[x][y]))
-                            unblock_point(x, y);
-                    } else { /* pass==2 */
-                        if (!u.uswallow) {
-                            if (u_at(x, y))
-                                gg.gas_cloud_diss_within = TRUE;
-                            else if (cansee(x, y))
-                                gg.gas_cloud_diss_seen++;
-                        }
-                    }
+                    if (u_at(x, y))
+                        gg.gas_cloud_diss_within = TRUE;
+                    else if (cansee(x, y))
+                        gg.gas_cloud_diss_seen++;
                 }
-            }
-        }
     }
+    hero_switch(was_active);
 
     return TRUE; /* OK, it's gone, you can free it! */
 }
@@ -1182,6 +1196,14 @@ make_gas_cloud(
     int damage,
     boolean inside_cloud)
 {
+    boolean others_inside[MAXHEROES];
+    int h, was_active = gh.active_hero;
+
+    if (!gi.in_mklev && gh.nheroes > 1) {
+        for_each_hero_here(h)
+            others_inside[h] = is_hero_inside_gas_cloud();
+        hero_switch(was_active);
+    }
     if (!gi.in_mklev && !svc.context.mon_moving)
         set_heros_fault(cloud); /* assume player has created it */
     cloud->inside_f = INSIDE_GAS_CLOUD;
@@ -1199,6 +1221,14 @@ make_gas_cloud(
                that but seems a step backward when it really is steam */
             damage ? "noxious gas" : "steam");
         iflags.last_msg = PLNMSG_ENVELOPED_IN_GAS;
+    }
+    if (!gi.in_mklev && gh.nheroes > 1) {
+        for_each_hero_here(h)
+            if (h != was_active && !others_inside[h]
+                && is_hero_inside_gas_cloud())
+                You("are enveloped in a cloud of %s!",
+                    damage ? "noxious gas" : "steam");
+        hero_switch(was_active);
     }
 }
 

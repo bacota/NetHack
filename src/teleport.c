@@ -1176,6 +1176,8 @@ level_tele(void)
     boolean force_dest = FALSE;
 
     if (iflags.debug_fuzzer) {
+        if (In_endgame(&u.uz))
+            return; /* the other levels don't exist any more */
         do {
             newlevel.dnum = rn2(svn.n_dgns);
         } while (newlevel.dnum == astral_level.dnum
@@ -1716,6 +1718,8 @@ rloc_to_core(
            unstuck(mtmp);
         }
     }
+    if (gh.nheroes > 1)
+        heroes_move_with(mtmp);
 
     maybe_unhide_at(x, y);
     newsym(x, y);      /* update new location */

@@ -1832,7 +1832,7 @@ attributes_enlightenment(
             enl_msg("Your spell casting ", "is", "was", cast_adj, "");
     }
     /* polymorph and other shape change */
-    if (Protection_from_shape_changers)
+    if (HProtection_from_shape_changers || EProtection_from_shape_changers)
         you_are("protected from shape changers",
                 from_what(PROT_FROM_SHAPE_CHANGERS));
     if (Unchanging) {

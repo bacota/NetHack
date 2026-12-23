@@ -1792,4 +1792,13 @@ blengr(void)
     return ROLL_FROM(blind_writing);
 }
 #endif /* !SFCTOOL */
+#ifndef SFCTOOL
+/* the variables of this file that belong to the level; see hero.c */
+void
+engrave_level_state(hero_state_fn fn)
+{
+    LEVEL_STATE(head_engr);
+}
+#endif /* !SFCTOOL */
+
 /*engrave.c*/

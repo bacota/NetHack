@@ -1220,6 +1220,8 @@ obfree(struct obj *obj, struct obj *merge)
     struct bill_x *bpm;
     struct monst *shkp;
 
+    if (gh.nheroes > 1)
+        heroes_forget_obj(obj);
     if (obj->otyp == LEASH && obj->leashmon)
         o_unleash(obj);
     if (obj->oclass == FOOD_CLASS)

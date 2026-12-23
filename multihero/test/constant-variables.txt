@@ -1,6 +1,7 @@
 # Variables that never change once the program has started, or that only hold
 # the result of a function until its caller has used it.  See
 # classification.test.mjs.
+allmain.travels
 apply.fadeness
 artifact.abil2spfx
 artifact.artilist

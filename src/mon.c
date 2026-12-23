@@ -1220,9 +1220,20 @@ boolean
 movemon_singlemon(struct monst *mtmp)
 {
     if (gh.nheroes > 1) {
+        /* if the last hero here has died, the level is about to go away */
+        if (!heroes_here()) {
+            gs.somebody_can_move = FALSE;
+            return TRUE;
+        }
         heroes_safe_point(); /* after the previous monster's move */
         if (!DEADMONSTER(mtmp) && !mon_offmap(mtmp))
             hero_switch(choose_hero(mtmp));
+        /* that hero is on the way to another level; when they are gone,
+           movemon() is called again */
+        if (u.utotype) {
+            gs.somebody_can_move = TRUE;
+            return FALSE;
+        }
     }
 
     /* end monster movement early if hero is flagged to leave the level */
@@ -1358,7 +1369,7 @@ movemon(void)
     dmonsfree();
 
     /* a monster may have levteleported player -dlc */
-    if (u.utotype) {
+    if (u.utotype && gh.nheroes == 1) { /* or see heroes_round() */
         deferred_goto();
         /* changed levels, so these monsters are dormant */
         gs.somebody_can_move = FALSE;
@@ -3515,6 +3526,9 @@ unstuck_hero(struct monst *mtmp)
             u.ux = mtmp->mx;
             u.uy = mtmp->my;
             hero_make_room();
+            if (Punished && uchain->where == OBJ_FLOOR
+                && !u_at(mtmp->mx, mtmp->my))
+                unplacebc(); /* it has to come along to the other place */
             if (Punished && uchain->where != OBJ_FLOOR)
                 placebc();
             gv.vision_full_recalc = 1;
@@ -3539,6 +3553,10 @@ unstuck(struct monst *mtmp)
 
     for (i = 0; i < gh.nheroes; ++i)
         if (HERO(i, struct you, u).ustuck == mtmp) {
+            if (is_hero_afloat(i)) {
+                HERO(i, struct you, u).ustuck = (struct monst *) 0;
+                continue;
+            }
             hero_switch(i);
             unstuck_hero(mtmp);
         }
@@ -4135,7 +4153,11 @@ mnearto(
     if (mtmp->mx == x && mtmp->my == y && m_at(x, y) == mtmp)
         return res;
 
-    if (move_other && (othermon = m_at(x, y)) != 0) {
+    /* a hero there isn't moved away: mtmp goes next to them instead */
+    if (move_other && (othermon = m_at(x, y)) != 0
+        && hero_of_proxy(othermon) >= 0)
+        othermon = (struct monst *) 0;
+    if (move_other && othermon) {
         /* take othermon off the map; it might end up immediately returning
            but for the moment it is leaving */
         mon_leaving_level(othermon);

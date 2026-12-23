@@ -13,7 +13,7 @@ const HEROES = [
     { name: 'Bob', role: 'Archeologist', race: 'human', gender: 'male', align: 'neutral' },
     { name: 'Carol', role: 'Samurai', race: 'human', gender: 'female', align: 'lawful' },
 ];
-const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!splash_screen';
+const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!splash_screen,!safe_wait';
 // what the players answer when the scene doesn't say anything else
 const ANSWERS = [
     [/--More--|\(end\)|\(\d+ of \d+\)/, '\n'],
@@ -103,13 +103,14 @@ export class Scene {
             const found = [...answers, ...ANSWERS].find(([pattern]) => pattern.test(text));
             if (!found)
                 throw new Error(`nobody has told hero ${hero} what to answer:\n${text}`);
-            this.#engine.input(hero, found[1]);
+            this.#engine.input(hero, typeof found[1] === 'function' ? found[1](text) : found[1]);
         }
         throw new Error(`endless prompts\n${this.screen(this.#current.hero)}`);
     }
 
     // One command of a hero.  The others search until it is this hero's turn;
-    // answers: [pattern on the screen, keys] for prompts of any hero.
+    // answers: [pattern on the screen, keys] for prompts of any hero; instead of
+    // the keys, a function that gets the text of the screen.
     async play(hero, keys, answers = []) {
         for (let n = 0; !this.result && !(hero in this.left); n++) {
             if (n > 60)

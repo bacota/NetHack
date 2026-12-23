@@ -1850,7 +1850,7 @@ do_storms(void)
     int nstrike;
     int x, y;
     int dirx, diry;
-    int count;
+    int count, h, was_active = gh.active_hero;
 
     /* no lightning if not stormy level or too often, even then */
     if (!svl.level.flags.stormy || rn2(8))
@@ -1875,21 +1875,24 @@ do_storms(void)
         }
     }
 
-    if (levl[u.ux][u.uy].typ == CLOUD) {
-        /* Inside a cloud during a thunderstorm is deafening. */
-        /* Even if already deaf, we sense the thunder's vibrations. */
-        Soundeffect(se_kaboom_boom_boom, 80);
-        pline("Kaboom!!!  Boom!!  Boom!!");
-        incr_itimeout(&HDeaf, rn1(20, 30));
-        disp.botl = TRUE;
-        if (!u.uinvulnerable) {
-            stop_occupation();
-            nomul(-3);
-            gm.multi_reason = "hiding from thunderstorm";
-            gn.nomovemsg = 0;
-        }
-    } else
-        You_hear("a rumbling noise.");
+    for_each_hero_here(h) {
+        if (levl[u.ux][u.uy].typ == CLOUD) {
+            /* Inside a cloud during a thunderstorm is deafening. */
+            /* Even if already deaf, we sense the thunder's vibrations. */
+            Soundeffect(se_kaboom_boom_boom, 80);
+            pline("Kaboom!!!  Boom!!  Boom!!");
+            incr_itimeout(&HDeaf, rn1(20, 30));
+            disp.botl = TRUE;
+            if (!u.uinvulnerable) {
+                stop_occupation();
+                nomul(-3);
+                gm.multi_reason = "hiding from thunderstorm";
+                gn.nomovemsg = 0;
+            }
+        } else
+            You_hear("a rumbling noise.");
+    }
+    hero_switch(was_active);
 }
 
 /* -------------------------------------------------------------------------
@@ -1958,6 +1961,9 @@ staticfn timer_element *remove_timer(timer_element **, short, ANY_P *);
 staticfn void write_timer(NHFILE *, timer_element *);
 staticfn boolean mon_is_local(struct monst *);
 staticfn boolean timer_is_local(timer_element *);
+#ifndef SFCTOOL
+staticfn boolean is_level_timer(timer_element *);
+#endif
 staticfn int maybe_write_timer(NHFILE *, int, boolean);
 
 /* If defined, then include names when printing out the timer queue */
@@ -2174,6 +2180,9 @@ timer_sanity_check(void)
                 || (owhere == OBJ_MINVENT && !mon_is_local(top->ocarry))) {
                 /* migrating directly or carried by migrating monster */
                 ; /* not able to validate location so skip checks */
+            } else if (owhere == OBJ_INVENT
+                       && !is_hero_here(hero_carrying(top))) {
+                ; /* carried by a hero on another level */
             } else if (!get_obj_location(obj, &x, &y,
                                          CONTAINED_TOO | BURIED_TOO)) {
                 /* free? or on a shop's used-up bill? */
@@ -2259,8 +2268,8 @@ run_timers(void)
         (*timeout_funcs[curr->func_index].f)(&curr->arg, curr->timeout);
         (void) memset((genericptr_t) curr, 0, sizeof(timer_element));
         free((genericptr_t) curr);
+        hero_switch(was_active); /* also back to the level */
     }
-    hero_switch(was_active);
 }
 
 /*
@@ -2793,6 +2802,62 @@ relink_timers(boolean ghostly)
             } else
                 panic("relink_timers 2");
         }
+    }
+}
+#endif /* !SFCTOOL */
+
+#ifndef SFCTOOL
+/* is a timer about something that stays on the level when heroes change?
+   Unlike timer_is_local(), this copes with an object that is nowhere,
+   because heroes can change in the middle of an action. */
+staticfn boolean
+is_level_timer(timer_element *timer)
+{
+    struct obj *obj;
+
+    if (timer->kind != TIMER_OBJECT)
+        return timer_is_local(timer);
+    for (obj = timer->arg.a_obj; obj->where == OBJ_CONTAINED;)
+        obj = obj->ocontainer;
+    return (obj->where == OBJ_FLOOR || obj->where == OBJ_BURIED
+            || (obj->where == OBJ_MINVENT && mon_is_local(obj->ocarry)));
+}
+
+/* the level in memory is set aside: take its timers off the list */
+timer_element *
+level_timers_take(void)
+{
+    timer_element *taken = 0, **last = &taken, **prev = &gt.timer_base, *curr;
+
+    while ((curr = *prev) != 0) {
+        if (is_level_timer(curr)) {
+            *prev = curr->next;
+            curr->next = 0;
+            *last = curr;
+            last = &curr->next;
+        } else {
+            prev = &curr->next;
+        }
+    }
+    return taken;
+}
+
+/* and put them back in order; of those that expire in the same turn, the
+   younger one is first, as in insert_timer() */
+void
+level_timers_put(timer_element *taken)
+{
+    timer_element **prev = &gt.timer_base, *curr;
+
+    while ((curr = taken) != 0) {
+        taken = curr->next;
+        while (*prev && ((*prev)->timeout < curr->timeout
+                         || ((*prev)->timeout == curr->timeout
+                             && (*prev)->tid > curr->tid)))
+            prev = &(*prev)->next;
+        curr->next = *prev;
+        *prev = curr;
+        prev = &curr->next;
     }
 }
 #endif /* !SFCTOOL */

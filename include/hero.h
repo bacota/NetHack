@@ -18,8 +18,14 @@
 /* called for each variable that belongs to the hero */
 typedef void (*hero_state_fn)(genericptr_t, size_t);
 
+/* the type of go.occupation */
+typedef int (*occupation_fn)(void);
+
 /* for the xxx_hero_state(fn) functions, which name such variables */
 #define HERO_STATE(var) (*fn)((genericptr_t) &(var), sizeof (var))
+
+/* the same for the xxx_level_state(fn) functions and the level in memory */
+#define LEVEL_STATE(var) (*fn)((genericptr_t) &(var), sizeof (var))
 
 /* a variable of some hero, active or parked: HERO(i, struct you, u).uhp */
 #define HERO(i, type, var) \
@@ -38,6 +44,11 @@ struct hero_visit {
    hero it does nothing but run the statement once. */
 #define for_each_hero(i) \
     for ((i) = next_hero(-1); (i) >= 0; (i) = next_hero(i))
+
+/* the same for the heroes on the level of the active one.  Nothing in the
+   loop may take a hero to another level. */
+#define for_each_hero_here(i) \
+    for ((i) = next_hero_here(-1); (i) >= 0; (i) = next_hero_here(i))
 
 /* is this the game of a server?  See sys/unix/herosrv.c */
 #ifndef HERO_SERVER

@@ -2198,4 +2198,13 @@ vision_hero_state(hero_state_fn fn)
     HERO_STATE(cs_rmax1);
 }
 
+/* what a level blocks */
+void
+vision_level_state(hero_state_fn fn)
+{
+    LEVEL_STATE(viz_clear);
+    LEVEL_STATE(left_ptrs);
+    LEVEL_STATE(right_ptrs);
+}
+
 /*vision.c*/

@@ -1277,13 +1277,14 @@ makelevel(void)
     } else if (svd.dungeons[u.uz.dnum].fill_lvl[0]) {
         makemaz(svd.dungeons[u.uz.dnum].fill_lvl);
     } else if (In_quest(&u.uz)) {
+        const char *filecode = quest_role(&u.uz)->filecode;
         char fillname[9];
         s_level *loc_lev;
 
-        Sprintf(fillname, "%s-loca", gu.urole.filecode);
+        Sprintf(fillname, "%s-loca", filecode);
         loc_lev = find_level(fillname);
 
-        Sprintf(fillname, "%s-fil", gu.urole.filecode);
+        Sprintf(fillname, "%s-fil", filecode);
         Strcat(fillname,
                 (u.uz.dlevel < loc_lev->dlevel.dlevel) ? "a" : "b");
         makemaz(fillname);

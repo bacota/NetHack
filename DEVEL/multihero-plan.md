@@ -80,8 +80,8 @@ Instead:
   so that `m_at()` finds it and code that acts on monsters works on it.
 - **When something acts on a hero, that hero is made active first.** A monster attacking Bob runs
   the existing `mattacku()` with Bob active.
-- **Only one level is in memory, as now.** Occupied levels are swapped in turn with the existing
-  `savelev()`/`getlev()`, once per level per turn.
+- **Only one level is loaded, as now: the active hero's.** The other levels with heroes are parked
+  in memory like the heroes are (section 9). A level without heroes is in its file, as now.
 
 Terms used below: the *active* hero is the one in `u`; the *acting* hero is the one whose command
 is running; the *engine* is the game process; the *host* is the Node.js program around it.
@@ -358,47 +358,42 @@ where hero and level steps alternate, loop over the heroes at that step.
 
 ### 6.2 New loop
 
+`moveloop_core()` stays for games with one hero. With several, `heroes_round()` is one round:
+
 ```
-for each turn N:
-    for each occupied level L:
-        load L if it isn't loaded                 (svm.moves == N)
-        begin turn on L: level_new_turn, then hero_new_turn for each hero on L
-                                                  (svm.moves becomes N+1 at the
-                                                   point where it is incremented now)
-        repeat
-            for each hero on L with umovement >= 12, in order:
-                one action (free actions don't end it)
-            monscanmove = movemon()
-        until no hero on L has 12 and not monscanmove
+every hero who has movement left, in order, whatever their level: one action
+                                               (free actions don't end it)
+on every occupied level: movemon()
+if no hero and no level has movement left:     (heroes_new_turn())
+    on every occupied level: what falls or comes from other levels arrives, level_new_turn()
+    svm.moves + 1
+    for each hero: hunger, regeneration, nh_timeout() and the rest (hero_new_turn() and others)
+    on every occupied level: timers, regions, storms, bubbles
 ```
 
-With one hero this is today's sequence. `svm.moves` is set back to N before loading the second
-and later levels, so every level sees the same values, and `getlev()` sees zero elapsed time and
-does no catch-up.
+**All levels are in the same turn all the time.** A hero with many moves waits for nobody on another
+level, except at the end of the turn. So `svm.moves` is never set back, and no level ever needs to
+catch up while it is occupied.
 
 Helpless heroes are skipped; occupations, counts and running advance one step per action, because
 that state is per hero (4.1).
 
 ### 6.3 Changing levels in mid-turn
 
-Keep, per occupied level, a "turn N begun" mark, and per hero the last turn begun.
-
-- Arriving on an unoccupied level: `goto_level()` as now, and mark the level begun, so its
-  monsters get no extra movement. This is what happens today.
-- Arriving on an occupied level that has begun: carry on with remaining movement.
-- Arriving on an occupied level that has not begun: begin it now, skipping heroes who already
-  began this turn.
-- Heroes left on the old level: the outer loop returns to any level where someone can still act.
+`goto_level()` runs only between actions (`heroes_change_levels()`), also for heroes who are sent away
+by what others do. As every level is in the same turn, nothing else is needed: whoever arrives goes on
+with the movement they have left, and the monsters of a level that was empty have none until the next
+turn, as today.
 
 ### 6.4 Timers
 
-`run_timers()` handles all expired timers at once, including objects in inventories, which are
-global. With several heroes, a lamp in Bob's pack may expire while only Alice's level is loaded.
-Skip an expired timer whose object belongs to a hero on another level; it runs when that level's
-turn comes, still in the same game turn. Make the owner active before calling the timer function.
-`get_obj_location()` and `obj_is_local()` must treat `OBJ_INVENT` as "the owner's", not `u`'s;
-light sources depend on that. The other 40 or so checks for `OBJ_INVENT`, and `carried()`, need
-looking at for the same reason: an item in a parked hero's pack is not in the active hero's.
+A parked level takes its timers and light sources along, except for those of objects and monsters
+that aren't on it. So the global lists always contain those of the loaded level and of all heroes'
+packs. `run_timers()` runs those of the loaded level and those that belong to a hero, wherever they
+are, with that hero active, which loads their level. It is called once for each occupied level.
+`get_obj_location()` and `obj_is_local()` treat `OBJ_INVENT` as "the owner's", not `u`'s; light
+sources depend on that. An item in a parked hero's pack is not in the active hero's: `carried()` and
+the other checks for `OBJ_INVENT` need care for the same reason.
 
 ## 7. One interface per hero
 
@@ -659,34 +654,37 @@ close the old interface, open the new one, `docrt()`. That is left for later.
 
 ## 9. Levels
 
-- **Swap files.** Swapping an occupied level uses `savelev()`/`getlev()` on a separate file,
-  `<lock>.s<ledger>`, not the normal level file. Checkpointing relies on the level files matching
-  level 0 on disk; rewriting them every turn would let `recover` duplicate or lose objects.
-- **Checkpoint** (`savestateinlock()`): copy the swap files over the level files, then write level
-  0. Do not checkpoint on swaps.
-- **A swap must change nothing.** Leaving and re-entering a level has small side effects today, which
-  are harmless once but not every turn. `savelev()` and `getlev()` get a "swap" mode in which:
-  - timers with equal times, and traps, keep their order (`insert_timer()` and `getlev()` reverse
-    them now);
-  - temple priests keep their timing (`forget_temple_entry()` is skipped);
-  - `restore_cham()` and `hideunder()` are not called; they depend on whoever is active and can
-    print messages.
-- **Pointers into the level.** `u.ustuck`, `u.usteed`, `context.polearm.hitmon`,
-  `victual.piece`, `tin.tin`, `spbook.book`, `context.engraving.stylus`, `gx.xlock.box`,
-  `gt.trapinfo.tobj`, `uball` and `uchain` dangle once the level is written. The save code repairs
-  some of them, for the active hero only; the rest are cleared today because leaving a level ends
-  the activity, which a swap must not do. Convert all heroes' to ids before `savelev()` and look
-  them up after `getlev()`.
-- **`goto_level()`**: only the departing hero's followers go. If other heroes stay on the old
-  level, write it as a swap file. If the target is occupied, load its swap file. Skip the
-  `reseed_random()` calls on swaps.
+- **Parked levels.** `level_park()` copies the level's variables (`svl.level`, rooms, doors, traps,
+  regions, `fmon`, `fobj` and so on, listed in the `xxx_level_state(fn)` functions next to the heroes'
+  lists) into a buffer and clears them, and `level_unpark()` puts them back. Nothing is written or
+  allocated anew, so all pointers into the level stay valid, everything keeps its order, and none of
+  the side effects of leaving and entering a level can happen. An earlier version of this plan
+  swapped levels through files; that needed ids instead of pointers for every hero, a special mode of
+  `savelev()` and `getlev()`, and a write and a read per level and turn.
+- **The loaded level is always the active hero's**: `hero_switch()` changes it when needed.
+  `for_each_hero(i)` goes through all heroes of the game, `for_each_hero_here(i)` through those on the
+  loaded level. In a loop of the second kind nothing may change levels. `occupied_levels()` and
+  `level_activate()` go through the levels.
+- **A level without heroes is dormant**: in its file, as in a game with one hero. That happens in
+  `goto_level()`, or in `level_make_dormant()` when the last hero there leaves the game.
+- **Pointers into the level.** `u.ustuck`, `context.polearm.hitmon`, `victual.piece`, `tin.tin`,
+  `spbook.book`, `gx.xlock.box` and `gt.trapinfo.tobj` of the hero who leaves are cleared, the food and
+  book with their ids kept. If an object goes away or into somebody's pack, the others forget it
+  (`heroes_forget_obj()`).
+- **Checkpoint** (`savestateinlock()`), stage 8: write the files of all occupied levels from memory,
+  then level 0. Not on every change of level, as now, because then the level files wouldn't match
+  level 0.
+- **`goto_level()`**: only the departing hero's followers go. If other heroes stay, the old level is
+  parked. If the target is occupied, it is unparked, and somebody who arrives where another one stands
+  gets the nearest free place.
 - **Endgame.** Entering the Planes deletes every other level and all migrating monsters. Do that
   only when no hero remains in the dungeon.
-- **Migration.** `losedogs()` and `obj_delivery()` run at arrival. Run them also at the start of
-  an occupied level's turn, so that things falling from above reach heroes already there.
-- **Cost.** When several levels are occupied, one write and one read of each per turn, of a 20–60 KB
-  file; six at most. Measure it in stage 7 with six occupied levels; if it is noticeable, keep the
-  swap in memory with the same serialisation.
+- **Planes for the second hero.** They arrive on a level whose bubbles have moved since it was made.
+  If there is none left where one arrives, they get a place somewhere else.
+- **Migration.** `losedogs()` and `obj_delivery()` run at arrival, and also at the start of an
+  occupied level's turn, so that things falling from above reach heroes already there.
+- **Cost.** Six heroes who travel take about 5 ms per turn altogether, against 4 ms if they stay
+  together (fuzzer with its sanity checks, 5,000 turns, 3 games each).
 
 ### 9.1 Heroes set aside
 
@@ -804,12 +802,12 @@ of client can show. The last hero gets it too, after today's questions.
 
 ### 12.1 What the engine writes
 
-- `savegamestate()` writes the hero count, active hero, turn-in-progress marks (6.3), then the
+- `savegamestate()` writes the hero count, active hero, then the
   active hero as now, then each parked hero: the same calls run after `hero_switch()`. Map
   memories and heroes who are set aside follow. Restoring does the reverse.
 - **Nothing about the interface is saved.** Each hero's message history is asked from their own
   interface (`getmsghistory()`), as plain text that any other kind can take back.
-- The level files of occupied levels come from the swap files.
+- The level files of occupied levels are written from the levels in memory.
 - The save format changes twice: `struct edog` in stage 5 and the rest in stage 8. Increment
   `EDITLEVEL` and update the `sfctool` handling each time. If this branch is later merged with
   `bruce`, `src/bonecheck.c` needs the same change.
@@ -890,8 +888,8 @@ run by `node --test`; the headless terminal gives tests the screen as text.
    trace is repeatable at all. The traces must be identical. The fuzzer is driven by the game RNG,
    so any stray `rn2()` shows at once.
 2. **Swap test.** With `-DNH_TESTSEED`, an environment variable makes the loop park and restore the
-   single hero every turn; a second one, from stage 7, swaps the level out and in. The trace must
-   still be identical. This tests the "swap" mode of section 9.
+   single hero every turn; from stage 7 on also the level. The trace must
+   still be identical.
 3. **Fuzzing with 2 and 6 heroes**, with `sanity_check` on and `USE_ASAN=1 USE_UBSAN=1`: no panic,
    `impossible()` or sanitizer report in 50,000 turns. Extend `sanity_check()`: every hero has at
    most one proxy, positions agree, parked inventories are consistent.
@@ -948,13 +946,14 @@ checked-out branch. Leave `nhweb/` (build output left from the `bruce` branch), 
    two terminals, and the placing part of test 9. Hero-on-hero attacks and level changes refused, and
    no saving. Until stage 8, a game can't start while a player who has chosen a hero is away.
    Until stage 6, `is_hero_spared()` keeps anything from happening to a proxy, in the functions that
-   5.3 redirects; it stays in `migrate_to_level()` until stage 7, and in `tamedog()`. Still to be written: the recording interface of test 8 (stage 8, which needs it for
+   5.3 redirects; it stays in `tamedog()`. Still to be written: the recording interface of test 8 (stage 8, which needs it for
    saved games), and the check in test 9 that the places are connected to the stairs (stage 9).
 6. **Death and combat**: sections 10, 5.2 and 5.3, and the scenes of test 4 for them
    (`multihero/test/scenes.test.mjs`). A hero who dies while no other is left alive, even if both
    die in the same moment, ends the game in `really_done()`. Death by drowning and lava is left to
    the fuzzer (`NH_TESTDEATHS`), and the scenes with shops come with stage 9.
-7. **Different levels**: section 9, 6.3 and 6.4, with the Rogue level part of test 8.
+7. **Different levels**: section 9, 6.3 and 6.4, with the Rogue level part of test 8. The scenes are in
+   `multihero/test/levels.test.mjs`; `NH_TESTLEVELS` makes the heroes of the fuzzer travel.
 8. **Saving and restarting**: section 12, 9.1 and 8.6, with the saving part of test 8.
 9. **Shared things**: section 11, including a quest per role, with the rest of test 9.
 10. **Documentation**: `multihero/README.md`, `doc/Guidebook.mn` and `.tex`, `doc/nethack.6`,

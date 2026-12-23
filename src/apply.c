@@ -884,16 +884,32 @@ get_mleash(struct monst *mtmp)
 {
     struct obj *otmp;
 
-    for (otmp = gi.invent; otmp; otmp = otmp->nobj)
-        if (otmp->otyp == LEASH && (unsigned) otmp->leashmon == mtmp->m_id)
-            break;
-    return otmp;
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) /* it may be another hero's */
+        for (otmp = HERO(i, struct obj *, gi.invent); otmp; otmp = otmp->nobj)
+            if (otmp->otyp == LEASH
+                && (unsigned) otmp->leashmon == mtmp->m_id)
+                return otmp;
+    return (struct obj *) 0;
+}
+
+/* does the active hero hold a monster's leash? */
+boolean
+is_own_leash(struct monst *mtmp)
+{
+    struct obj *otmp;
+
+    if (gh.nheroes == 1)
+        return TRUE;
+    otmp = get_mleash(mtmp);
+    return (otmp && hero_carrying(otmp) == gh.active_hero);
 }
 
 staticfn boolean
 mleashed_next2u(struct monst *mtmp)
 {
-    if (mtmp->mleashed) {
+    if (mtmp->mleashed && is_own_leash(mtmp)) {
         if (!m_next2u(mtmp))
             mnexto(mtmp, RLOC_NOMSG);
         if (!m_next2u(mtmp)) {

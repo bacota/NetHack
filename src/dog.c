@@ -10,6 +10,7 @@ staticfn struct permonst * pick_familiar_pm(struct obj *, boolean);
 staticfn void set_mon_lastmove(struct monst *);
 staticfn int mon_leave(struct monst *) NONNULLARG1;
 staticfn boolean keep_mon_accessible(struct monst *);
+staticfn boolean is_follower(struct monst *);
 
 enum arrival {
     Before_you =  0, /* monsters kept on migrating_mons for accessibility;
@@ -794,6 +795,21 @@ keep_mon_accessible(struct monst *mon)
     return FALSE;
 }
 
+/* with several heroes, may a monster go with the active one, who is leaving
+   the level?  Pets go with their owner only, others with the hero they are
+   after. */
+staticfn boolean
+is_follower(struct monst *mtmp)
+{
+    if (gh.nheroes == 1)
+        return TRUE;
+    if (!is_hero_playing(gh.active_hero)
+        || (mtmp->mtame && !is_own_pet(mtmp)))
+        return FALSE;
+    return ((u.uhave.amulet && mtmp->iswiz)
+            || choose_hero(mtmp) == gh.active_hero);
+}
+
 /* called when you move to another level */
 void
 keepdogs(
@@ -818,7 +834,8 @@ keepdogs(
             mtmp->mfrozen = 0;
             mtmp->mcanmove = 1;
         }
-        if (((monnear(mtmp, u.ux, u.uy) && levl_follower(mtmp))
+        if (is_follower(mtmp)
+            && ((monnear(mtmp, u.ux, u.uy) && levl_follower(mtmp))
              /* the wiz will level t-port from anywhere to chase
                 the amulet; if you don't have it, will chase you
                 only if in range. -3. */
@@ -867,6 +884,8 @@ keepdogs(
                 continue;
             }
 
+            if (mtmp->mleashed && !is_own_leash(mtmp))
+                m_unleash(mtmp, FALSE);
             /* prepare to take mtmp off the map */
             num_segs = mon_leave(mtmp);
             /* take off map and move mtmp from fmon list to mydogs */
@@ -874,7 +893,7 @@ keepdogs(
             mtmp->mx = mtmp->my = 0; /* mx==0 implies migrating */
             mtmp->wormno = num_segs;
             mtmp->mlstmv = svm.moves;
-        } else if (keep_mon_accessible(mtmp)) {
+        } else if (keep_mon_accessible(mtmp) && !has_others_here()) {
             /* we want to be able to find the Wizard when his next
                resurrection chance comes up, but have him resume his
                present location if player returns to this level before
@@ -884,7 +903,7 @@ keepdogs(
                while they're away from it */
             migrate_to_level(mtmp, ledger_no(&u.uz), MIGR_EXACT_XY,
                              (coord *) 0);
-        } else if (mtmp->mleashed) {
+        } else if (mtmp->mleashed && is_own_leash(mtmp)) {
             /* this can happen if your quest leader ejects you from the
                "home" level while a leashed pet isn't next to you */
             pline("%s leash goes slack.", s_suffix(Monnam(mtmp)));
@@ -905,7 +924,7 @@ migrate_to_level(
     coordxy mx = mtmp->mx, my = mtmp->my; /* <mx,my> needed below */
     int num_segs; /* count of worm segments */
 
-    if (is_hero_spared(mtmp))
+    if (hero_sent_to_level(mtmp, tolev))
         return;
     if (mtmp->mleashed) {
         mtmp->mtame--;

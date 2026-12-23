@@ -812,7 +812,7 @@ monster_detect(struct obj *otmp, /* detecting object (if any) */
         break; /* no need for full count, just 1 or more vs 0 */
     }
 
-    if (heroes_playing() > 1)
+    if (heroes_here() > 1)
         ++mcnt;
     if (!mcnt) {
         if (otmp)

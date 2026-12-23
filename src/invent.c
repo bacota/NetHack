@@ -961,6 +961,8 @@ merged(struct obj **potmp, struct obj **pobj)
 void
 addinv_core1(struct obj *obj)
 {
+    if (gh.nheroes > 1)
+        heroes_forget_obj(obj); /* another one may have been eating it */
     if (obj->oclass == COIN_CLASS) {
         disp.botl = TRUE;
     } else if (obj->otyp == AMULET_OF_YENDOR) {

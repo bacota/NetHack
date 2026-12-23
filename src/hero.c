@@ -205,17 +205,24 @@ struct game_part {
     struct context_info context;
 };
 
+staticfn void core_level_state(hero_state_fn);
+staticfn void all_level_state(hero_state_fn);
+staticfn void state_clear(genericptr_t, size_t);
+staticfn void level_make_dormant(void);
 staticfn void core_hero_state(hero_state_fn);
 staticfn void all_hero_state(hero_state_fn);
 staticfn void state_count(genericptr_t, size_t);
 staticfn void state_copy_out(genericptr_t, size_t);
 staticfn void state_copy_in(genericptr_t, size_t);
 staticfn void state_note(genericptr_t, size_t);
+staticfn void state_measure(genericptr_t, size_t);
 staticfn int QSORTCALLBACK state_var_cmp(const genericptr,
                                          const genericptr);
 staticfn void game_part_save(struct game_part *);
 staticfn void game_part_restore(const struct game_part *);
 staticfn struct level_memory *find_level_memory(struct hero *, int, boolean);
+staticfn void store_level_memory(struct hero *);
+staticfn boolean recall_level_memory(struct hero *);
 staticfn void hero_park(struct hero *);
 staticfn void hero_unpark(struct hero *);
 staticfn void proxy_place(struct hero *);
@@ -245,6 +252,67 @@ static struct state_var {
     size_t size, offset;    /* offset: in a parked copy */
 } *state_vars;
 static int num_state_vars;
+
+/* A level with heroes on it that isn't the one in memory, because somebody
+   on another level is active.  Everything on it stays where it is in memory,
+   so pointers to its monsters and objects stay valid; only the variables
+   that lead to them are exchanged.  A level that nobody is on is dormant: it
+   is in its file, as in a game with one hero. */
+static struct parked_level {
+    struct parked_level *next;
+    int ledger;
+    char *state;                /* all_level_state() */
+    timer_element *timers;
+    light_source *lights;
+    /* fields of game_part that are about the level */
+    int purge_monsters;
+    boolean bypasses;
+} *parked_levels;
+static size_t level_state_size;
+
+/* the level's variables in decl.c.  Missing are some that are only used
+   while a level is being made or entered: gb.bughack, gl.lregions,
+   gl.lev_message, gm.made_branch, gm.min_rx and the like, gs.smeq and
+   gv.vault_x.  The timers and light sources are taken care of apart from
+   the others, because the lists also contain what the heroes carry. */
+staticfn void
+core_level_state(hero_state_fn fn)
+{
+    LEVEL_STATE(svl.level);
+    LEVEL_STATE(gb.billobjs);
+    LEVEL_STATE(svb.bbubbles);
+    LEVEL_STATE(ge.ebubbles);
+    LEVEL_STATE(gd.doorindex);
+    LEVEL_STATE(svd.doors);
+    LEVEL_STATE(svd.doors_alloc);
+    LEVEL_STATE(svd.dndest);
+    LEVEL_STATE(svu.updest);
+    LEVEL_STATE(sve.exclusion_zones);
+    LEVEL_STATE(gf.ftrap);
+    LEVEL_STATE(gn.nsubroom);
+    LEVEL_STATE(svn.nroom);
+    LEVEL_STATE(svr.rooms);
+    LEVEL_STATE(gr.regions);
+    LEVEL_STATE(svn.n_regions);
+    LEVEL_STATE(gm.max_regions);
+    LEVEL_STATE(gs.stairs);
+    LEVEL_STATE(gw.wportal);
+    LEVEL_STATE(svo.omoves);
+    LEVEL_STATE(svx.xmin);
+    LEVEL_STATE(svx.xmax);
+    LEVEL_STATE(svy.ymin);
+    LEVEL_STATE(svy.ymax);
+}
+
+staticfn void
+all_level_state(hero_state_fn fn)
+{
+    core_level_state(fn);
+    engrave_level_state(fn);
+    mkmaze_level_state(fn);
+    vision_level_state(fn);
+    worm_level_state(fn);
+}
 
 /* the hero's variables in decl.c and those without a file of their own */
 staticfn void
@@ -329,6 +397,8 @@ core_hero_state(hero_state_fn fn)
     HERO_STATE(gb.bldrpushtime);
     HERO_STATE(ge.eatmbuf);
     HERO_STATE(gf.force_save_hs);
+    HERO_STATE(gg.gas_cloud_diss_within);
+    HERO_STATE(gg.gas_cloud_diss_seen);
     HERO_STATE(gf.followmsg);
     HERO_STATE(gh.hero_seq);
     HERO_STATE(gh.hitmsg_mid);
@@ -452,6 +522,7 @@ all_hero_state(hero_state_fn fn)
     eat_hero_state(fn);
     hack_hero_state(fn);
     invent_hero_state(fn);
+    mkmaze_hero_state(fn);
     options_hero_state(fn);
     teleport_hero_state(fn);
     track_hero_state(fn);
@@ -497,6 +568,19 @@ state_note(genericptr_t var, size_t size)
     entry->size = size;
     entry->offset = state_size;
     state_size += state_space(size);
+}
+
+/* the space needed for a parked level */
+staticfn void
+state_measure(genericptr_t var UNUSED, size_t size)
+{
+    level_state_size += state_space(size);
+}
+
+staticfn void
+state_clear(genericptr_t var, size_t size)
+{
+    (void) memset(var, 0, size);
 }
 
 staticfn int QSORTCALLBACK
@@ -617,6 +701,45 @@ find_level_memory(struct hero *hero, int ledger, boolean create)
     return mem;
 }
 
+/* what the active hero remembers of the level in memory is kept in the map
+   itself, as in a game with one hero; put it away */
+staticfn void
+store_level_memory(struct hero *hero)
+{
+    struct level_memory *mem = find_level_memory(hero, ledger_no(&u.uz),
+                                                 TRUE);
+    coordxy x, y;
+
+    for (x = 0; x < COLNO; ++x)
+        for (y = 0; y < ROWNO; ++y) {
+            mem->glyph[x][y] = levl[x][y].glyph;
+            mem->seenv[x][y] = levl[x][y].seenv;
+            mem->waslit[x][y] = levl[x][y].waslit;
+        }
+    (void) memcpy((genericptr_t) mem->lastseentyp,
+                  (genericptr_t) svl.lastseentyp, sizeof svl.lastseentyp);
+}
+
+/* and get it back; returns whether there was any */
+staticfn boolean
+recall_level_memory(struct hero *hero)
+{
+    int ledger = ledger_no(&u.uz);
+    boolean known = (find_level_memory(hero, ledger, FALSE) != 0);
+    struct level_memory *mem = find_level_memory(hero, ledger, TRUE);
+    coordxy x, y;
+
+    for (x = 0; x < COLNO; ++x)
+        for (y = 0; y < ROWNO; ++y) {
+            levl[x][y].glyph = mem->glyph[x][y];
+            levl[x][y].seenv = mem->seenv[x][y];
+            levl[x][y].waslit = mem->waslit[x][y];
+        }
+    (void) memcpy((genericptr_t) svl.lastseentyp,
+                  (genericptr_t) mem->lastseentyp, sizeof svl.lastseentyp);
+    return known;
+}
+
 /* copy the active hero's state into its parked place */
 staticfn void
 hero_park(struct hero *hero)
@@ -645,20 +768,8 @@ hero_park(struct hero *hero)
     for (i = 0; i < MAXDUNGEON; ++i)
         hero->dunlev_ureached[i] = svd.dungeons[i].dunlev_ureached;
 
-    if (u.uz.dlevel) {
-        struct level_memory *mem = find_level_memory(hero, ledger_no(&u.uz),
-                                                     TRUE);
-        coordxy x, y;
-
-        for (x = 0; x < COLNO; ++x)
-            for (y = 0; y < ROWNO; ++y) {
-                mem->glyph[x][y] = levl[x][y].glyph;
-                mem->seenv[x][y] = levl[x][y].seenv;
-                mem->waslit[x][y] = levl[x][y].waslit;
-            }
-        (void) memcpy((genericptr_t) mem->lastseentyp,
-                      (genericptr_t) svl.lastseentyp, sizeof svl.lastseentyp);
-    }
+    if (u.uz.dlevel)
+        store_level_memory(hero);
 }
 
 /* make a parked hero the active one */
@@ -687,20 +798,8 @@ hero_unpark(struct hero *hero)
     for (i = 0; i < MAXDUNGEON; ++i)
         svd.dungeons[i].dunlev_ureached = hero->dunlev_ureached[i];
 
-    if (u.uz.dlevel) {
-        struct level_memory *mem = find_level_memory(hero, ledger_no(&u.uz),
-                                                     TRUE);
-        coordxy x, y;
-
-        for (x = 0; x < COLNO; ++x)
-            for (y = 0; y < ROWNO; ++y) {
-                levl[x][y].glyph = mem->glyph[x][y];
-                levl[x][y].seenv = mem->seenv[x][y];
-                levl[x][y].waslit = mem->waslit[x][y];
-            }
-        (void) memcpy((genericptr_t) svl.lastseentyp,
-                      (genericptr_t) mem->lastseentyp, sizeof svl.lastseentyp);
-    }
+    if (u.uz.dlevel)
+        (void) recall_level_memory(hero);
 }
 
 /* once, before the options are read */
@@ -716,8 +815,231 @@ hero_state_init(void)
     all_hero_state(state_note);
     qsort((genericptr_t) state_vars, num_state_vars, sizeof *state_vars,
           state_var_cmp);
+    all_level_state(state_measure);
     gh.nheroes = 1;
     gh.active_hero = 0;
+}
+
+/* Set the level in memory aside.  Afterwards there is none, which is like
+   the start of the game or after savelev() has freed it: another one can be
+   made, read or unparked. */
+void
+level_park(void)
+{
+    struct parked_level *parked
+        = (struct parked_level *) alloc(sizeof *parked);
+
+    parked->ledger = ledger_no(&u.uz);
+    parked->state = (char *) alloc((unsigned) level_state_size);
+    state_pos = parked->state;
+    all_level_state(state_copy_out);
+    /* while it can still be told what is on the level */
+    parked->timers = level_timers_take();
+    parked->lights = level_lights_take();
+    parked->purge_monsters = iflags.purge_monsters;
+    parked->bypasses = svc.context.bypasses;
+    all_level_state(state_clear);
+    iflags.purge_monsters = 0;
+    /* context.bypasses stays, because of objects that aren't on the level */
+    parked->next = parked_levels;
+    parked_levels = parked;
+}
+
+/* bring a parked level back; returns False if it isn't parked */
+boolean
+level_unpark(int ledger)
+{
+    struct parked_level *parked, **prev;
+
+    for (prev = &parked_levels; (parked = *prev) != 0; prev = &parked->next)
+        if (parked->ledger == ledger)
+            break;
+    if (!parked)
+        return FALSE;
+    *prev = parked->next;
+    state_pos = parked->state;
+    all_level_state(state_copy_in);
+    level_timers_put(parked->timers);
+    level_lights_put(parked->lights);
+    iflags.purge_monsters = parked->purge_monsters;
+    svc.context.bypasses |= parked->bypasses;
+    free((genericptr_t) parked->state);
+    free((genericptr_t) parked);
+    return TRUE;
+}
+
+/* the last hero on the level in memory has left the game, and others are
+   somewhere else: write it to its file, as goto_level() does */
+staticfn void
+level_make_dormant(void)
+{
+    NHFILE *nhfp = currentlevel_rewrite();
+
+    if (!nhfp)
+        panic("level_make_dormant: can't write level %d", ledger_no(&u.uz));
+    keepdogs(FALSE); /* for those who are accessible everywhere */
+    update_mlstmv();
+    if (nhfp->structlevel)
+        bufon(nhfp->fd);
+    nhfp->mode = WRITING | FREEING;
+    savelev(nhfp, ledger_no(&u.uz));
+    close_nhfile(nhfp);
+    stairway_free_all();
+    if (svd.doors)
+        free((genericptr_t) svd.doors);
+    all_level_state(state_clear);
+}
+
+/* is a hero on the level in memory?  That is always the active one's. */
+boolean
+is_hero_here(int i)
+{
+    return (!heroes[i].is_gone
+            && (i == gh.active_hero
+                || on_level(&HERO(i, struct you, u).uz, &u.uz)));
+}
+
+/* does another hero on the level keep shape changers from changing? */
+boolean
+has_shape_protector_here(void)
+{
+    struct prop *prop;
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        prop = &HERO(i, struct you, u).uprops[PROT_FROM_SHAPE_CHANGERS];
+        if (i != gh.active_hero && (prop->intrinsic || prop->extrinsic)
+            && is_hero_here(i))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* is anybody else on the active hero's level, perhaps about to leave? */
+boolean
+has_others_here(void)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (i != gh.active_hero && is_hero_here(i))
+            return TRUE;
+    return FALSE;
+}
+
+/* is anybody else still outside of the Planes? */
+boolean
+has_others_in_dungeon(void)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (i != gh.active_hero && !heroes[i].is_gone
+            && !In_endgame(&HERO(i, struct you, u).uz))
+            return TRUE;
+    return FALSE;
+}
+
+/* how many heroes on the level are still playing */
+int
+heroes_here(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        n += (is_hero_playing(i) && is_hero_here(i));
+    return n;
+}
+
+/* the numbers of all levels with heroes, in the order of the heroes; returns
+   how many there are, at most MAXHEROES */
+int
+occupied_levels(int *ledgers)
+{
+    int i, j, n = 0;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        if (heroes[i].is_gone)
+            continue;
+        ledgers[n] = ledger_no(&HERO(i, struct you, u).uz);
+        for (j = 0; ledgers[j] != ledgers[n]; ++j)
+            continue;
+        if (j == n)
+            ++n;
+    }
+    return n;
+}
+
+/* make somebody on a level active; returns False if nobody is there */
+boolean
+level_activate(int ledger)
+{
+    int i;
+
+    if (!heroes[gh.active_hero].is_gone && ledger_no(&u.uz) == ledger)
+        return TRUE;
+    for (i = 0; i < gh.nheroes; ++i)
+        if (!heroes[i].is_gone
+            && ledger_no(&HERO(i, struct you, u).uz) == ledger) {
+            hero_switch(i);
+            return TRUE;
+        }
+    return FALSE;
+}
+
+/* goto_level() is about to take the active hero away */
+void
+hero_leaves_level(void)
+{
+    struct obj *otmp;
+
+    leave_hero_bubble();
+    /* what they were eating or reading from the floor stays; the level may
+       be written while they are away, so remember only the ids, as
+       saveobjchn() does */
+    if ((otmp = svc.context.victual.piece) != 0 && !carried(otmp)) {
+        svc.context.victual.o_id = otmp->o_id;
+        svc.context.victual.piece = (struct obj *) 0;
+    }
+    if ((otmp = svc.context.tin.tin) != 0 && !carried(otmp)) {
+        svc.context.tin.o_id = otmp->o_id;
+        svc.context.tin.tin = (struct obj *) 0;
+    }
+    if ((otmp = svc.context.spbook.book) != 0 && !carried(otmp)) {
+        svc.context.spbook.o_id = otmp->o_id;
+        svc.context.spbook.book = (struct obj *) 0;
+    }
+    store_level_memory(&heroes[gh.active_hero]);
+    regions_forget_hero();
+}
+
+/* The active hero is on another level now, which has perhaps just been made.
+   Returns whether it is new for them.  What the map says is what somebody
+   else remembers of it. */
+boolean
+hero_enters_level(boolean made)
+{
+    struct hero *hero = &heroes[gh.active_hero];
+
+    initrack();
+    /* getlev() does this too, but not for a level that was parked */
+    if (svc.context.victual.o_id && !svc.context.victual.piece)
+        svc.context.victual.piece = find_oid(svc.context.victual.o_id);
+    if (svc.context.tin.o_id && !svc.context.tin.tin)
+        svc.context.tin.tin = find_oid(svc.context.tin.o_id);
+    if (svc.context.spbook.o_id && !svc.context.spbook.book)
+        svc.context.spbook.book = find_oid(svc.context.spbook.o_id);
+    if (made) {
+        heroes_forget_level();
+        store_level_memory(hero);
+        return TRUE;
+    }
+    if (recall_level_memory(hero))
+        return FALSE;
+    init_mapseen(&u.uz);
+    if (In_sokoban(&u.uz))
+        premap_detect(); /* everybody knows these */
+    return TRUE;
 }
 
 /* put a monster that stands for the active hero on the map, so that others
@@ -808,6 +1130,18 @@ proxy_remove(struct hero *hero)
         svl.level.monsters[mon->mx][mon->my] = (struct monst *) 0;
     hero->is_proxy_placed = FALSE;
     light_change_monst(mon, &gy.youmonst);
+}
+
+/* the same as next_hero(), but only for those on the active hero's level */
+int
+next_hero_here(int i)
+{
+    while (++i < gh.nheroes)
+        if (is_hero_here(i)) {
+            hero_switch(i);
+            return i;
+        }
+    return -1;
 }
 
 /* make the next hero after i active who is still in the game, and return
@@ -947,7 +1281,7 @@ hero_leave(void)
 void
 heroes_safe_point(void)
 {
-    int i, was_active = gh.active_hero;
+    int i, was_active = gh.active_hero, ledger = ledger_no(&u.uz);
 
     if (gh.nheroes == 1)
         return;
@@ -957,10 +1291,50 @@ heroes_safe_point(void)
             hero_switch(i);
             hero_leave();
         }
-    if (heroes[was_active].is_gone)
-        (void) next_hero(-1);
-    else
+    if (!heroes[was_active].is_gone)
         hero_switch(was_active);
+    else if (!level_activate(ledger))
+        (void) next_hero(-1);
+}
+
+/* Also between actions: heroes who have been sent to another level by
+   something that others did, go there.  (After their own action
+   hero_input_phase() sees to it.) */
+void
+heroes_change_levels(void)
+{
+    int i, was_active = gh.active_hero;
+
+    for (i = 0; i < gh.nheroes; ++i)
+        if (HERO(i, struct you, u).utotype && is_hero_playing(i)) {
+            hero_switch(i);
+            stop_occupation();
+            deferred_goto();
+        }
+    hero_switch(was_active);
+}
+
+/* A monster is to go to another level.  If it stands for a hero, they will;
+   returns False if it doesn't. */
+boolean
+hero_sent_to_level(struct monst *mon, int ledger)
+{
+    struct hero_visit visit;
+    d_level dest;
+    int i = hero_of_proxy(mon);
+
+    if (i < 0)
+        return FALSE;
+    if (DEADMONSTER(mon))
+        mon->mhp = 1;
+    dest.dnum = ledger_to_dnum((xint16) ledger);
+    dest.dlevel = ledger_to_dlev((xint16) ledger);
+    hero_visit(&visit, i);
+    if (!on_level(&dest, &u.uz) && !is_hero_leaving())
+        schedule_goto(&dest, UTOTYPE_NONE, (char *) 0,
+                      "You materialize on a different level.");
+    hero_visit_end(&visit);
+    return TRUE;
 }
 
 /* which hero a monster on the map stands for; -1: it's a real monster */
@@ -1059,6 +1433,49 @@ heroes_forget_monst(const struct monst *mon)
         }
 }
 
+/* An object goes away or into the active hero's pack; parked heroes who were
+   busy with it have to stop */
+void
+heroes_forget_obj(const struct obj *obj)
+{
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        struct context_info *context;
+        boolean stops = FALSE;
+
+        if (i == gh.active_hero) /* the caller sees to it */
+            continue;
+        context = &HERO(i, struct context_info, svc.context);
+        if (context->victual.piece == obj) {
+            (void) memset((genericptr_t) &context->victual, 0,
+                          sizeof context->victual);
+            stops = TRUE;
+        }
+        if (context->tin.tin == obj) {
+            context->tin.tin = (struct obj *) 0;
+            context->tin.o_id = 0;
+            stops = TRUE;
+        }
+        if (context->spbook.book == obj) {
+            context->spbook.book = (struct obj *) 0;
+            context->spbook.o_id = 0;
+            stops = TRUE;
+        }
+        if (HERO(i, struct obj *, gx.xlock.box) == obj) {
+            (void) memset((genericptr_t) &HERO(i, struct xlock_s, gx.xlock),
+                          0, sizeof gx.xlock);
+            stops = TRUE;
+        }
+        if (HERO(i, struct obj *, gt.trapinfo.tobj) == obj) {
+            HERO(i, struct obj *, gt.trapinfo.tobj) = (struct obj *) 0;
+            stops = TRUE;
+        }
+        if (stops)
+            HERO(i, occupation_fn, go.occupation) = 0;
+    }
+}
+
 /* the active hero appears where somebody else may be already, and then goes
    to the nearest free place instead */
 void
@@ -1069,6 +1486,88 @@ hero_make_room(void)
     if (gh.nheroes > 1 && svl.level.monsters[u.ux][u.uy]
         && enexto(&cc, u.ux, u.uy, gy.youmonst.data))
         u.ux = cc.x, u.uy = cc.y;
+}
+
+/* The same for one who arrives from another level.  If the level is full, a
+   monster has to go away for a while.  (This isn't safe in the middle of a
+   monster's move.) */
+void
+hero_make_room_on_arrival(void)
+{
+    struct monst *mtmp, *nearest = 0;
+    coordxy x, y;
+
+    hero_make_room();
+    if (!svl.level.monsters[u.ux][u.uy])
+        return;
+    for (mtmp = fmon; mtmp; mtmp = mtmp->nmon)
+        if (!DEADMONSTER(mtmp) && !mon_offmap(mtmp) && !mtmp->isshk
+            && !mtmp->ispriest && !mtmp->isgd && hero_riding(mtmp) < 0
+            && (!nearest || mdistu(mtmp) < mdistu(nearest)))
+            nearest = mtmp;
+    if (nearest) {
+        x = nearest->mx, y = nearest->my;
+        m_into_limbo(nearest);
+        if (!svl.level.monsters[x][y]) /* it was no hero's engulfer */
+            u.ux = x, u.uy = y;
+    }
+}
+
+/* is a parked hero in a bubble that is just being moved?  Then they aren't
+   anywhere, and mustn't become active. */
+boolean
+is_hero_afloat(int i)
+{
+    return (i != gh.active_hero && heroes[i].is_proxy_placed
+            && (heroes[i].proxy.mstate & MON_BUBBLEMOVE) != 0);
+}
+
+/* a monster has moved in an unusual way: parked heroes who are inside of it
+   come along, those it holds get free */
+void
+heroes_move_with(struct monst *mtmp)
+{
+    struct hero_visit visit;
+    struct you *you;
+    int i;
+
+    for (i = 0; i < gh.nheroes; ++i) {
+        you = &HERO(i, struct you, u);
+        if (i == gh.active_hero || !is_hero_here(i) || you->ustuck != mtmp)
+            continue;
+        if (is_hero_afloat(i)) {
+            you->ustuck = (struct monst *) 0;
+            continue;
+        }
+        hero_visit(&visit, i);
+        if (u.uswallow) {
+            u_on_newpos(mtmp->mx, mtmp->my);
+            check_special_room(FALSE);
+            docrt();
+        } else if (!m_next2u(mtmp)) {
+            unstuck(mtmp);
+        }
+        hero_visit_end(&visit);
+    }
+}
+
+/* a bubble has carried a parked hero, whose proxy isn't on the map now, to
+   another place */
+void
+hero_floated(struct monst *mon, coordxy x, coordxy y)
+{
+    struct monst *mtmp = m_at(x, y);
+    coord cc;
+
+    cc.x = x, cc.y = y;
+    if (mtmp && hero_of_proxy(mtmp) < 0)
+        mnexto(mtmp, RLOC_NOMSG);
+    if ((m_at(x, y) || u_at(x, y)) && !enexto(&cc, x, y, mon->data))
+        impossible("no room for a hero in a bubble");
+    mon->mx = cc.x, mon->my = cc.y;
+    mon->mstate &= ~MON_BUBBLEMOVE;
+    svl.level.monsters[cc.x][cc.y] = mon;
+    newsym(cc.x, cc.y);
 }
 
 /* Something is about to be done to a monster.  If it stands for a parked
@@ -1122,6 +1621,8 @@ heroes_sanity_check(void)
         } else if (i == gh.active_hero) {
             if (heroes[i].is_proxy_placed)
                 impossible("active hero %d has a proxy", i);
+        } else if (!is_hero_here(i)) {
+            ; /* the proxy is on the map of a parked level */
         } else if (!you->uswallow && !heroes[i].is_proxy_placed) {
             impossible("hero %d at <%d,%d> has no proxy", i, you->ux, you->uy);
         } else if (heroes[i].is_proxy_placed
@@ -1241,13 +1742,14 @@ choose_hero(struct monst *mtmp)
             return i;
     }
     if (mtmp->mtame && has_edog(mtmp) && EDOG(mtmp)->owner < gh.nheroes
-        && is_hero_playing(EDOG(mtmp)->owner))
+        && is_hero_playing(EDOG(mtmp)->owner)
+        && is_hero_here(EDOG(mtmp)->owner))
         return EDOG(mtmp)->owner;
     /* the nearest one it can see, otherwise the nearest */
     for (i = 0; i < gh.nheroes; ++i) {
         struct you *you = &HERO(i, struct you, u);
 
-        if (!is_hero_playing(i))
+        if (!is_hero_playing(i) || !is_hero_here(i))
             continue;
         dist = dist2(mtmp->mx, mtmp->my, you->ux, you->uy);
         sees = m_cansee(mtmp, you->ux, you->uy);
@@ -1265,11 +1767,12 @@ heroes_newsym(void)
     int i;
 
     for (i = 0; i < gh.nheroes; ++i)
-        if (heroes[i].is_proxy_placed)
+        if (heroes[i].is_proxy_placed && is_hero_here(i)
+            && !is_hero_afloat(i))
             newsym(heroes[i].proxy.mx, heroes[i].proxy.my);
 }
 
-/* Show every other hero what has happened: newsym() and its callers draw
+/* Show every hero on the level what has happened: newsym() and its callers draw
    only for the active one.  Only what has changed is sent, because
    show_glyph() compares with the hero's own buffer. */
 void
@@ -1280,7 +1783,7 @@ heroes_refresh(void)
 
     if (gh.nheroes == 1)
         return;
-    for_each_hero(h) {
+    for_each_hero_here(h) {
         gv.vision_full_recalc = 1; /* walls and doors may have changed */
         vision_recalc(0);
         for (x = 1; x < COLNO; ++x)
@@ -1301,6 +1804,21 @@ heroes_refresh(void)
     hero_switch(was_active);
 }
 
+/* the same on all levels */
+void
+heroes_refresh_all(void)
+{
+    int k, n, ledgers[MAXHEROES], was_active = gh.active_hero;
+
+    if (gh.nheroes == 1)
+        return;
+    n = occupied_levels(ledgers);
+    for (k = 0; k < n; ++k)
+        if (level_activate(ledgers[k]))
+            heroes_refresh();
+    hero_switch(was_active);
+}
+
 /* is the active hero the first one in the game with their role? */
 boolean
 hero_has_new_role(void)
@@ -1313,18 +1831,44 @@ hero_has_new_role(void)
     return TRUE;
 }
 
-/* make hero i the active one; prints nothing and uses no random numbers */
+/* whose quest a level belongs to.  There is only one so far, for the role of
+   the first hero. */
+const struct Role *
+quest_role(d_level *lev UNUSED)
+{
+    return &HERO(0, struct Role, gu.urole);
+}
+
+/* make hero i the active one, and theirs the level in memory; prints nothing
+   and uses no random numbers */
 void
 hero_switch(int i)
 {
+    d_level dest;
+    boolean same_level, saw_invisible, is_dormant = FALSE;
+
     if (i == gh.active_hero)
         return;
     if (i < 0 || i >= gh.nheroes || !heroes[i].state)
         panic("hero_switch: no hero %d", i);
 
+    dest = HERO(i, struct you, u).uz;
+    /* at the start of a game nobody is anywhere yet */
+    same_level = (on_level(&dest, &u.uz) || !dest.dlevel || !u.uz.dlevel);
+    if (!same_level && heroes[gh.active_hero].is_gone
+        && !has_others_here()) {
+        level_make_dormant();
+        is_dormant = TRUE;
+    }
+    saw_invisible = (See_invisible != 0);
     hero_park(&heroes[gh.active_hero]);
     proxy_place(&heroes[gh.active_hero]);
+    if (!same_level && !is_dormant)
+        level_park();
     gh.active_hero = i;
+    if (!same_level && !level_unpark(ledger_no(&dest)))
+        panic("hero_switch: level %d of hero %d isn't there",
+              ledger_no(&dest), i);
     proxy_remove(&heroes[i]);
     hero_unpark(&heroes[i]);
     if (heroes[i].proxy.mx /* 0: about to be moved, see mnearto() */
@@ -1334,6 +1878,11 @@ hero_switch(int i)
         u_on_newpos(heroes[i].proxy.mx, heroes[i].proxy.my);
         gv.vision_full_recalc = 1;
     }
+    /* a disguised monster only blocks the view of those who can see it */
+    if (dest.dlevel && (!same_level || saw_invisible != (See_invisible != 0)))
+        set_mimic_blocking();
+    if (!same_level)
+        oinit(); /* which gems there are depends on the depth */
 }
 
 void
@@ -1443,13 +1992,8 @@ heroes_settle(void)
         if (i != gh.active_hero)
             proxy_collect(&heroes[i]);
         if (heroes[i].has_pending) {
-            if (i != gh.active_hero) {
-                hero_settle(i, DIED);
-            } else { /* it must have been a monster, or nobody */
-                hero_switch((i == 0) ? 1 : 0);
-                hero_settle(i, DIED);
-                hero_switch(i);
-            }
+            /* if it's the active one, a monster or nobody has done it */
+            hero_settle(i, DIED);
         }
     }
 }
@@ -1653,6 +2197,7 @@ heroes_detect(int mclass)
 
     for (i = 0; i < gh.nheroes; ++i)
         if (i != gh.active_hero && heroes[i].is_proxy_placed
+            && is_hero_here(i)
             && (!mclass || heroes[i].proxy.data->mlet == mclass))
             map_monst(&heroes[i].proxy, TRUE);
 }
@@ -1694,7 +2239,7 @@ state_spoil(genericptr_t var, size_t size)
     (void) memset(var, 0x5a, size);
 }
 
-/* park the only hero, destroy what was parked, and bring the hero back; this
+/* park the level and bring it back; then park the only hero, destroy what was parked, and bring the hero back; this
    must not make any difference to the game */
 void
 hero_swap_test(void)
@@ -1703,6 +2248,9 @@ hero_swap_test(void)
     coordxy x, y;
     int i;
 
+    level_park();
+    if (!level_unpark(ledger_no(&u.uz)))
+        panic("hero_swap_test");
     hero_park(&heroes[gh.active_hero]);
     game_part_save(&shared);
     all_hero_state(state_spoil);

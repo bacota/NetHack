@@ -998,4 +998,15 @@ redraw_worm(struct monst *worm)
 }
 #endif /* !SFCTOOL */
 
+#ifndef SFCTOOL
+/* the variables of this file that belong to the level; see hero.c */
+void
+worm_level_state(hero_state_fn fn)
+{
+    LEVEL_STATE(wheads);
+    LEVEL_STATE(wtails);
+    LEVEL_STATE(wgrowtime);
+}
+#endif /* !SFCTOOL */
+
 /*worm.c*/

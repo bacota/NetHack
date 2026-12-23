@@ -356,8 +356,10 @@
     u.uprops[PROT_FROM_SHAPE_CHANGERS].intrinsic
 #define EProtection_from_shape_changers \
     u.uprops[PROT_FROM_SHAPE_CHANGERS].extrinsic
+/* whoever has it also protects the other heroes on the level */
 #define Protection_from_shape_changers \
-    (HProtection_from_shape_changers || EProtection_from_shape_changers)
+    (HProtection_from_shape_changers || EProtection_from_shape_changers \
+     || (gh.nheroes > 1 && has_shape_protector_here()))
 
 #define HPolymorph u.uprops[POLYMORPH].intrinsic
 #define EPolymorph u.uprops[POLYMORPH].extrinsic

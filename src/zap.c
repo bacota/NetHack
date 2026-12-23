@@ -673,8 +673,11 @@ get_obj_location(
     switch (obj->where) {
     case OBJ_INVENT:
         if (gh.nheroes > 1) { /* it needn't be the active hero's */
-            struct you *you = &HERO(hero_carrying(obj), struct you, u);
+            int owner = hero_carrying(obj);
+            struct you *you = &HERO(owner, struct you, u);
 
+            if (!is_hero_here(owner))
+                break;
             *xp = you->ux;
             *yp = you->uy;
             return TRUE;
@@ -715,10 +718,16 @@ get_mon_location(
     coordxy *xp, coordxy *yp,
     int locflags) /* non-zero means get location even if monster is buried */
 {
+    int i;
+
     if (mon == &gy.youmonst || (u.usteed && mon == u.usteed)) {
         *xp = u.ux;
         *yp = u.uy;
         return TRUE;
+    } else if (gh.nheroes > 1 && (i = hero_of_proxy(mon)) >= 0
+               && !is_hero_here(i)) {
+        *xp = *yp = 0;
+        return FALSE;
     } else if (mon->mx > 0 && (!mon->mburied || locflags)) {
         *xp = mon->mx;
         *yp = mon->my;

@@ -33,8 +33,12 @@ staticfn void level_move_terrain(void);
 staticfn void hero_count_helpless(void);
 staticfn void new_turn(void);
 staticfn void heroes_new_turn(void);
-staticfn boolean can_some_hero_move(void);
+staticfn boolean can_some_hero_move(boolean);
+staticfn boolean level_monsters_phase(int);
 staticfn void heroes_round(void);
+#ifdef NH_TESTSEED
+staticfn void testseed_travel(void);
+#endif
 staticfn void hero_reroll(void);
 staticfn void hero_start(void);
 staticfn boolean is_open_place(coordxy, coordxy);
@@ -471,15 +475,24 @@ new_turn(void)
     hero_count_helpless();
 }
 
-/* the same as new_turn() for several heroes on the level */
+/* the same as new_turn() for several heroes, who may be on several levels */
 staticfn void
 heroes_new_turn(void)
 {
-    int i;
+    int i, k, n, ledgers[MAXHEROES];
 
     for_each_hero(i)
         gw.were_changes = 0L;
-    level_new_turn();
+    n = occupied_levels(ledgers);
+    for (k = 0; k < n; ++k)
+        if (level_activate(ledgers[k])) {
+            /* what has come from other levels; goto_level() does this for
+               a hero who arrives.  The test in obj_delivery() is the wrong
+               way round: TRUE gets the objects that aren't with a hero. */
+            obj_delivery(TRUE);
+            losedogs();
+            level_new_turn();
+        }
     for_each_hero(i)
         hero_new_movement();
 
@@ -493,44 +506,127 @@ heroes_new_turn(void)
         hero_new_time();
         hero_timeouts();
     }
-    run_timers();
-    run_regions();
+    for (k = 0; k < n; ++k)
+        if (level_activate(ledgers[k])) {
+            run_timers();
+            run_regions();
+        }
     heroes_safe_point();
     for_each_hero(i) {
         hero_new_turn();
         dosounds();
     }
-    do_storms();
+    for (k = 0; k < n; ++k)
+        if (level_activate(ledgers[k]))
+            do_storms();
     heroes_safe_point();
     for_each_hero(i)
         hero_new_turn_late();
-    level_move_terrain();
+    for (k = 0; k < n; ++k)
+        if (level_activate(ledgers[k]))
+            level_move_terrain();
     heroes_safe_point();
     for_each_hero(i)
         hero_count_helpless();
     heroes_safe_point();
 }
 
-/* can some hero act before the next turn? */
+/* can some hero act before the next turn?  Perhaps only those on the level
+   in memory count. */
 staticfn boolean
-can_some_hero_move(void)
+can_some_hero_move(boolean here)
 {
     int i;
 
     for (i = 0; i < gh.nheroes; ++i)
-        if (is_hero_playing(i)
+        if (is_hero_playing(i) && (!here || is_hero_here(i))
             && HERO(i, struct you, u).umovement >= NORMAL_SPEED)
             return TRUE;
     return FALSE;
 }
 
-/* a round of a game with several heroes: each of them who can acts once,
-   then the monsters do, and then perhaps a new turn begins */
+/* the monsters on one level move, until a hero there can act again; returns
+   whether some of them can still move */
+staticfn boolean
+level_monsters_phase(int ledger)
+{
+    boolean monscanmove = FALSE;
+
+    svc.context.mon_moving = TRUE;
+    do {
+        /* somebody may have left, by dying or by going elsewhere */
+        if (!level_activate(ledger)) {
+            monscanmove = FALSE;
+            break;
+        }
+        monscanmove = movemon();
+        heroes_change_levels();
+    } while (monscanmove
+             && !(level_activate(ledger) && can_some_hero_move(TRUE)));
+    svc.context.mon_moving = FALSE;
+    return monscanmove;
+}
+
+#ifdef NH_TESTSEED
+/* the fuzzer rarely gets heroes to split up; with NH_TESTLEVELS they change
+   levels every hundred turns or so, half of the time to where another one
+   is; with NH_TESTLEVELS=planes they also go to the Planes */
+staticfn void
+testseed_travel(void)
+{
+    static int travels = -1;
+    const char *how;
+    d_level dest;
+    int i;
+
+    if (travels < 0) {
+        how = getenv("NH_TESTLEVELS");
+        travels = !how ? 0 : !strcmp(how, "planes") ? 2 : 1;
+    }
+    if (!travels)
+        return;
+    for_each_hero(i) {
+        if (rn2(100) || is_hero_leaving() || u.utotype)
+            continue;
+        if (travels == 2) {
+            if (In_endgame(&u.uz) || !rn2(3)) {
+                dest = astral_level;
+                dest.dlevel += rn2(5); /* the others are below it */
+                if (!on_level(&dest, &u.uz)) {
+                    u.uhave.amulet = 1; /* for goto_level() */
+                    schedule_goto(&dest, UTOTYPE_NONE, (char *) 0,
+                                  (char *) 0);
+                }
+                continue;
+            }
+        }
+        if (rn2(2)) {
+            dest = HERO(rn2(gh.nheroes), struct you, u).uz;
+        } else {
+            dest.dnum = rn2(svn.n_dgns);
+            dest.dlevel = 1 + rn2(svd.dungeons[dest.dnum].num_dunlevs);
+        }
+        if (!on_level(&dest, &u.uz) && !In_endgame(&u.uz)
+            && !In_endgame(&dest) && !In_tutorial(&dest)
+            /* Fort Ludios has no way out until a portal leads there */
+            && !Is_knox(&dest))
+            schedule_goto(&dest, UTOTYPE_NONE, (char *) 0, (char *) 0);
+    }
+    heroes_change_levels();
+    for_each_hero(i)
+        u.uhave.amulet = (carrying(AMULET_OF_YENDOR) != 0);
+}
+#endif
+
+/* A round of a game with several heroes: each of them who can acts once,
+   then the monsters on all levels with heroes do, and then perhaps a new
+   turn begins.  It is the same turn on all levels, so somebody who changes
+   levels simply goes on with the movement they have left. */
 staticfn void
 heroes_round(void)
 {
-    boolean monscanmove;
-    int i;
+    boolean monscanmove = FALSE;
+    int i, k, n, ledgers[MAXHEROES];
 
     for_each_hero(i) {
         if (u.umovement < NORMAL_SPEED)
@@ -542,6 +638,7 @@ heroes_round(void)
         } while (!svc.context.move && !is_hero_leaving());
         u.umovement -= NORMAL_SPEED;
         heroes_safe_point();
+        heroes_change_levels();
     }
 
     for_each_hero(i) {
@@ -554,21 +651,24 @@ heroes_round(void)
         }
     }
     heroes_safe_point();
-    svc.context.mon_moving = TRUE;
-    do {
-        monscanmove = movemon();
-    } while (monscanmove && !can_some_hero_move());
-    svc.context.mon_moving = FALSE;
+    n = occupied_levels(ledgers);
+    for (k = 0; k < n; ++k)
+        if (level_monsters_phase(ledgers[k]))
+            monscanmove = TRUE;
     for_each_hero(i)
         mvl_wtcap = near_capacity();
 
-    if (!monscanmove && !can_some_hero_move())
+    if (!monscanmove && !can_some_hero_move(FALSE))
         heroes_new_turn();
     for_each_hero(i)
         if (u.umovement >= NORMAL_SPEED)
             hero_took_time();
     heroes_safe_point();
-    heroes_refresh();
+    heroes_change_levels();
+#ifdef NH_TESTSEED
+    testseed_travel();
+#endif
+    heroes_refresh_all();
 }
 
 /* the monsters on the level move until the hero can act again; returns

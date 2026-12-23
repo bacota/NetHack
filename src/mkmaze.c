@@ -406,6 +406,13 @@ place_lregion(
             if (put_lregion_here(x, y, nlx, nly, nhx, nhy, rtype, TRUE, lev))
                 return;
 
+    if (gh.nheroes > 1 && In_endgame(&u.uz)
+        && (rtype == LR_UPTELE || rtype == LR_DOWNTELE)
+        && (lx > 1 || hx < COLNO - 1 || ly > 0 || hy < ROWNO - 1)) {
+        /* by the time another hero comes, the bubbles have moved away */
+        place_lregion(1, 0, COLNO - 1, ROWNO - 1, 0, 0, 0, 0, rtype, lev);
+        return;
+    }
     impossible("Couldn't place lregion type %d!", rtype);
 }
 
@@ -447,7 +454,8 @@ put_lregion_here(
         if ((mtmp = m_at(x, y)) != 0) {
             /* move the monster if no choice, or just try again */
             if (oneshot) {
-                if (!rloc(mtmp, RLOC_NOMSG))
+                /* goto_level() finds a place next to another hero */
+                if (hero_of_proxy(mtmp) < 0 && !rloc(mtmp, RLOC_NOMSG))
                     m_into_limbo(mtmp);
             } else
                 return FALSE;
@@ -1528,6 +1536,8 @@ fumaroles(void)
 
 /* the bubble hero is in */
 static struct bubble *hero_bubble = NULL;
+/* the direction in which movebubbles() goes through them */
+static boolean up = FALSE;
 
 staticfn void set_wportal(void);
 staticfn void mk_bubble(coordxy, coordxy, int);
@@ -1543,12 +1553,11 @@ movebubbles(void)
     }, air_pos = {
         cmap_b_to_glyph(S_cloud), AIR, 0, 0, 0, 1, 0, 0, 0, 0
     };
-    static boolean up = FALSE;
     struct bubble *b;
     struct container *cons;
     struct trap *btrap;
     coordxy x, y;
-    int i, j, bcpin = 0;
+    int h, i, j, bcpin[MAXHEROES], was_active = gh.active_hero;
 
     /* set up the portal the first time bubbles are moved */
     if (!gw.wportal)
@@ -1556,12 +1565,15 @@ movebubbles(void)
 
     vision_recalc(2);
 
-    hero_bubble = NULL;
+    for_each_hero_here(h)
+        hero_bubble = NULL;
+    hero_switch(was_active);
 
     if (Is_waterlevel(&u.uz)) {
         /* keep attached ball&chain separate from bubble objects */
-        if (Punished)
-            bcpin = unplacebc_and_covet_placebc();
+        for_each_hero_here(h)
+            bcpin[h] = Punished ? unplacebc_and_covet_placebc() : 0;
+        hero_switch(was_active);
 
         /*
          * Pick up everything inside of a bubble then fill all bubble
@@ -1618,6 +1630,8 @@ movebubbles(void)
                             newsym(x, y); /* clean up old position */
                             mon->mx = mon->my = 0;
                             mon->mstate |= MON_BUBBLEMOVE;
+                            if ((h = hero_of_proxy(mon)) >= 0)
+                                HERO(h, struct bubble *, hero_bubble) = b;
                         }
                         if (!u.uswallow && u_at(x, y)) {
                             cons = (struct container *) alloc(sizeof *cons);
@@ -1679,8 +1693,17 @@ movebubbles(void)
     }
 
     /* put attached ball&chain back */
-    if (Is_waterlevel(&u.uz) && Punished)
-        lift_covet_and_placebc(bcpin);
+    if (Is_waterlevel(&u.uz)) {
+        for_each_hero_here(h)
+            if (Punished)
+                lift_covet_and_placebc(bcpin[h]);
+        hero_switch(was_active);
+        /* mv_bubble() doesn't know about gas clouds and disguised monsters
+           that block the view */
+        for (x = 1; x < COLNO; x++)
+            for (y = 0; y < ROWNO; y++)
+                recalc_block_point(x, y);
+    }
     gv.vision_full_recalc = 1;
 }
 
@@ -1861,6 +1884,7 @@ unsetup_waterlevel(void)
 {
     struct bubble *b, *bb;
 
+    hero_bubble = NULL;
     /* free bubbles */
     for (b = svb.bbubbles; b; b = bb) {
         bb = b->next;
@@ -2049,7 +2073,9 @@ mv_bubble(struct bubble *b, coordxy dx, coordxy dy, boolean ini)
 
                 /* mnearto() might fail. We can jump right to elemental_clog
                    from here rather than deal_with_overcrowding() */
-                if (!mnearto(mon, cons->x, cons->y, TRUE, RLOC_NOMSG))
+                if (hero_of_proxy(mon) >= 0)
+                    hero_floated(mon, cons->x, cons->y);
+                else if (!mnearto(mon, cons->x, cons->y, TRUE, RLOC_NOMSG))
                     elemental_clog(mon);
                 break;
             }
@@ -2061,7 +2087,10 @@ mv_bubble(struct bubble *b, coordxy dx, coordxy dy, boolean ini)
                 u_on_newpos(cons->x, cons->y);
                 newsym(ux0, uy0); /* clean up old position */
 
-                if (mtmp) {
+                if (mtmp && hero_of_proxy(mtmp) >= 0) {
+                    remove_monster(cons->x, cons->y);
+                    hero_floated(mtmp, cons->x, cons->y);
+                } else if (mtmp) {
                     mnexto(mtmp, RLOC_NOMSG);
                 }
                 break;
@@ -2106,5 +2135,26 @@ mv_bubble(struct bubble *b, coordxy dx, coordxy dy, boolean ini)
     }
 }
 #endif /* !SFCTOOL */
+
+/* the active hero goes to another level */
+void
+leave_hero_bubble(void)
+{
+    hero_bubble = NULL;
+}
+
+/* the variables of this file that belong to the hero; see hero.c */
+void
+mkmaze_hero_state(hero_state_fn fn)
+{
+    HERO_STATE(hero_bubble);
+}
+
+/* and those that belong to the level */
+void
+mkmaze_level_state(hero_state_fn fn)
+{
+    LEVEL_STATE(up);
+}
 
 /*mkmaze.c*/

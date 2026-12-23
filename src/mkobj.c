@@ -2741,6 +2741,8 @@ add_to_migration(struct obj *obj)
     /* lock picking context becomes stale if it's for this object */
     if (Is_container(obj))
         maybe_reset_pick(obj);
+    if (gh.nheroes > 1)
+        heroes_forget_obj(obj);
 
     obj->where = OBJ_MIGRATING;
     obj->nobj = gm.migrating_objs;
@@ -2812,6 +2814,8 @@ dealloc_obj(struct obj *obj)
         obj->lamplit = 0;
     }
 
+    if (gh.nheroes > 1)
+        heroes_forget_obj(obj);
     if (obj == gt.thrownobj)
         gt.thrownobj = 0;
     if (obj == gk.kickedobj)

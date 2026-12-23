@@ -15,8 +15,8 @@ typedef boolean (*callback_proc)(genericptr_t, genericptr_t);
  * region, otherwise bits 24 and up are the number of the hero who did.  In
  * a game with one hero only bits 0 and 1 are ever set.
  */
-#define REG_HERO_INSIDE \
-    (gh.active_hero ? (0x02U << gh.active_hero) : 0x01U)
+#define REG_INSIDE_BIT(i) ((i) ? (0x02U << (i)) : 0x01U)
+#define REG_HERO_INSIDE REG_INSIDE_BIT(gh.active_hero)
 #define REG_NOT_HEROS 0x02U
 #define REG_CULPRIT_SHIFT 24
 #define REG_CULPRIT (0xffU << REG_CULPRIT_SHIFT)
@@ -24,6 +24,7 @@ typedef boolean (*callback_proc)(genericptr_t, genericptr_t);
 #define heros_fault(r) (!((r)->player_flags & REG_NOT_HEROS))
 #define region_culprit(r) ((int) ((r)->player_flags >> REG_CULPRIT_SHIFT))
 #define set_hero_inside(r) ((r)->player_flags |= REG_HERO_INSIDE)
+#define set_region_hero(r, i) ((r)->player_flags |= REG_INSIDE_BIT(i))
 #define clear_hero_inside(r) ((r)->player_flags &= ~REG_HERO_INSIDE)
 #define set_heros_fault(r) \
     ((r)->player_flags = ((r)->player_flags & ~(REG_NOT_HEROS | REG_CULPRIT)) \

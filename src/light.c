@@ -370,7 +370,8 @@ discard_flashes(void)
 }
 
 /* (mon->mx == 0) implies migrating */
-#define mon_is_local(mon) ((mon)->mx > 0)
+/* a proxy stands for a parked hero, perhaps on another level; see hero.c */
+#define mon_is_local(mon) ((mon)->mx > 0 && hero_of_proxy(mon) < 0)
 
 /* a light that belonged to 'from' belongs to 'to' now; used when a hero is
    parked or made active */
@@ -990,6 +991,52 @@ wiz_light_sources(void)
     destroy_nhwindow(win);
 
     return ECMD_OK;
+}
+/* the level in memory is set aside: take its light sources off the list;
+   what heroes carry or are stays */
+light_source *
+level_lights_take(void)
+{
+    light_source *taken = 0, **last = &taken, **prev = &gl.light_base, *curr;
+    boolean is_taken;
+
+    while ((curr = *prev) != 0) {
+        if (curr->type == LS_OBJECT) {
+            struct obj *obj = curr->id.a_obj;
+
+            while (obj && obj->where == OBJ_CONTAINED)
+                obj = obj->ocontainer;
+            is_taken = (obj /* Null: a camera's flash */
+                        && (obj->where == OBJ_FLOOR
+                            || obj->where == OBJ_BURIED
+                            || (obj->where == OBJ_MINVENT
+                                && mon_is_local(obj->ocarry))));
+        } else {
+            is_taken = (curr->id.a_monst != &gy.youmonst
+                        && mon_is_local(curr->id.a_monst));
+        }
+        if (is_taken) {
+            *prev = curr->next;
+            curr->next = 0;
+            *last = curr;
+            last = &curr->next;
+        } else {
+            prev = &curr->next;
+        }
+    }
+    return taken;
+}
+
+/* and put them back */
+void
+level_lights_put(light_source *taken)
+{
+    light_source **last = &taken;
+
+    while (*last)
+        last = &(*last)->next;
+    *last = gl.light_base;
+    gl.light_base = taken;
 }
 #endif /* !SFCTOOL */
 

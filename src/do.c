@@ -16,7 +16,6 @@ staticfn boolean danger_uprops(void);
 staticfn int wipeoff(void);
 staticfn int menu_drop(int);
 staticfn boolean u_stuck_cannot_go(const char *);
-staticfn NHFILE *currentlevel_rewrite(void);
 staticfn void familiar_level_msg(void);
 staticfn void final_level(void);
 staticfn void temperature_change_msg(schar);
@@ -1345,7 +1344,7 @@ doup(void)
 }
 
 /* check that we can write out the current level */
-staticfn NHFILE *
+NHFILE *
 currentlevel_rewrite(void)
 {
     NHFILE *nhfp;
@@ -1502,7 +1501,7 @@ goto_level(
     boolean portal)    /* True if arriving via magic portal */
 {
     int l_idx, save_mode;
-    NHFILE *nhfp;
+    NHFILE *nhfp = 0;
     xint16 new_ledger;
     boolean cant_go_back, great_effort,
             up = (depth(newlevel) < depth(&u.uz)),
@@ -1510,17 +1509,17 @@ goto_level(
             leaving_tutorial = FALSE,
             was_in_W_tower = In_W_tower(u.ux, u.uy, &u.uz),
             familiar = FALSE,
-            new = FALSE; /* made a new level? */
+            new = FALSE, /* made a new level? */
+            first,       /* is it new for this hero? */
+            others_stay = has_others_here(),
+            others_there = FALSE, /* is the new level occupied? */
+            entering_endgame;
     struct monst *mtmp;
     char whynot[BUFSZ];
     int dist = depth(newlevel) - depth(&u.uz);
     boolean do_fall_dmg = FALSE;
     schar prev_temperature = svl.level.flags.temperature;
 
-    if (gh.nheroes > 1) { /* only one level is played so far */
-        You("feel that you should stay with the others.");
-        return;
-    }
     if (dunlev(newlevel) > dunlevs_in_dungeon(newlevel))
         newlevel->dlevel = dunlevs_in_dungeon(newlevel);
     if (newdungeon) {
@@ -1619,9 +1618,11 @@ goto_level(
     if (u.utrap && u.utraptype == TT_BURIEDBALL)
         buried_ball_to_punishment(); /* (before we save/leave old level) */
 
-    nhfp = currentlevel_rewrite();
-    if (!nhfp)
-        return;
+    if (!others_stay) {
+        nhfp = currentlevel_rewrite();
+        if (!nhfp)
+            return;
+    }
 
     /* discard context which applies to the level we're leaving;
        for lock-picking, container may be carried, in which case we
@@ -1655,35 +1656,52 @@ goto_level(
      */
     vision_recalc(2);
 
+    if (gh.nheroes > 1)
+        hero_leaves_level();
+
     /*
-     * Save the level we're leaving.  If we're entering the endgame,
+     * Save the level we're leaving, unless other heroes stay there.  If
+     * we're entering the endgame and are the last to do so,
      * we can get rid of all existing levels because they cannot be
      * reached any more.  We still need to use savelev()'s cleanup
      * for the level being left, to recover dynamic memory in use and
      * to avoid dangling timers and light sources.
      */
-    cant_go_back = ((newdungeon && In_endgame(newlevel)) || leaving_tutorial);
-    if (!cant_go_back) {
-        update_mlstmv(); /* current monsters are becoming inactive */
-        if (nhfp->structlevel)
-            bufon(nhfp->fd);       /* use buffered output */
+    entering_endgame = (newdungeon && In_endgame(newlevel));
+    cant_go_back = ((entering_endgame && !has_others_in_dungeon())
+                    || leaving_tutorial);
+    if (others_stay) {
+        level_park();
     } else {
-        free_luathemes(leaving_tutorial ? tut_themes : most_themes);
+        if (!cant_go_back) {
+            update_mlstmv(); /* current monsters are becoming inactive */
+            if (nhfp->structlevel)
+                bufon(nhfp->fd);       /* use buffered output */
+        } else {
+            free_luathemes(leaving_tutorial ? tut_themes : most_themes);
+        }
+        save_mode = nhfp->mode;
+        nhfp->mode = cant_go_back ? FREEING : (WRITING | FREEING);
+        savelev(nhfp, ledger_no(&u.uz));
+        nhfp->mode = save_mode;
+        close_nhfile(nhfp);
     }
-    save_mode = nhfp->mode;
-    nhfp->mode = cant_go_back ? FREEING : (WRITING | FREEING);
-    savelev(nhfp, ledger_no(&u.uz));
-    nhfp->mode = save_mode;
-    close_nhfile(nhfp);
     if (cant_go_back) {
-        /* discard unreachable levels; keep #0 */
+        /* discard unreachable levels; keep #0, and the Planes if other
+           heroes have been there already */
         for (l_idx = maxledgerno(); l_idx > 0; --l_idx)
-            if (!leaving_tutorial || ledger_to_dnum(l_idx) == tutorial_dnum)
+            if ((!leaving_tutorial || ledger_to_dnum(l_idx) == tutorial_dnum)
+                && (gh.nheroes == 1
+                    || ledger_to_dnum(l_idx) != astral_level.dnum))
                 delete_levelfile(l_idx);
+    }
+    if (cant_go_back || entering_endgame) {
         /* mark #overview data for all dungeon branches as uninteresting */
         for (l_idx = 0; l_idx < svn.n_dgns; ++l_idx)
             if (!leaving_tutorial || l_idx == tutorial_dnum)
                 remdun_mapseen(l_idx);
+    }
+    if (cant_go_back) {
         /* get rid of mons & objs scheduled to migrate to discarded levels */
         discard_migrations();
     }
@@ -1715,7 +1733,10 @@ goto_level(
     (void) memset((genericptr_t) &svu.updest, 0, sizeof svu.updest);
     (void) memset((genericptr_t) &svd.dndest, 0, sizeof svd.dndest);
 
-    if (!(svl.level_info[new_ledger].flags & LFILE_EXISTS)) {
+    if (gh.nheroes > 1 && level_unpark(new_ledger)) {
+        others_there = TRUE;
+        oinit();
+    } else if (!(svl.level_info[new_ledger].flags & LFILE_EXISTS)) {
         /* entering this level for first time; make it now */
         if (svl.level_info[new_ledger].flags & (VISITED)) {
             impossible("goto_level: returning to discarded level?");
@@ -1737,6 +1758,9 @@ goto_level(
         close_nhfile(nhfp);
         oinit(); /* reassign level dependent obj probabilities */
     }
+    first = (gh.nheroes > 1) ? hero_enters_level(new) : new;
+    if (others_there && Protection_from_shape_changers)
+        rescham(); /* getlev() does this for a level without heroes */
     reglyph_darkroom();
     set_uinwater(0); /* u.uinwater = 0 */
     /* do this prior to level-change pline messages */
@@ -1835,6 +1859,11 @@ goto_level(
         }
     }
 
+    /* another hero may be standing there; they don't have to move */
+    if (others_there && (mtmp = m_at(u.ux, u.uy)) != 0
+        && hero_of_proxy(mtmp) >= 0)
+        hero_make_room_on_arrival();
+
     if (Punished)
         placebc();
     obj_delivery(FALSE);
@@ -1910,6 +1939,10 @@ goto_level(
         if (new && on_level(&u.uz, &astral_level)) {
             final_level(); /* guardian angel,&c */
             record_achievement(ACH_ASTR); /* reached Astral level */
+        } else if (first && on_level(&u.uz, &astral_level)) {
+            /* somebody else has been here before */
+            gain_guardian_angel();
+            record_achievement(ACH_ASTR);
         } else if (newdungeon && u.uhave.amulet) {
             resurrect(); /* force confrontation with Wizard */
         }
@@ -1934,9 +1967,9 @@ goto_level(
         if (newdungeon)
             record_achievement(ACH_SOKO);
     } else {
-        if (new && Is_rogue_level(&u.uz)) {
+        if (first && Is_rogue_level(&u.uz)) {
             You("enter what seems to be an older, more primitive world.");
-        } else if (new && Is_bigroom(&u.uz)) {
+        } else if (first && Is_bigroom(&u.uz)) {
             record_achievement(ACH_BGRM);
         }
         /* main dungeon message from your quest leader */
@@ -1964,7 +1997,7 @@ goto_level(
        [TODO: if an achievement for receiving quest call from leader
        gets added, that should come after this rather than take place
        where the message is delivered above] */
-    if (new) {
+    if (first) {
         char dloc[QBUFSZ];
         /* Astral is excluded as a major event here because entry to it
            is already one such due to that being an achievement;
