@@ -5,6 +5,9 @@
 #   terraform test -var-file=../environments/dev.tfvars.example
 
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
+  }
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
@@ -49,6 +52,11 @@ run "sample" {
   assert {
     condition     = aws_dynamodb_table.main.deletion_protection_enabled == !var.can_destroy_data && aws_s3_bucket.saves.force_destroy == var.can_destroy_data
     error_message = "can_destroy_data must decide about the table and the bucket."
+  }
+  assert {
+    condition = (aws_s3_bucket.saves.bucket == "nethack-${var.environment}-saves-000000000000"
+    && aws_s3_bucket.page.bucket == "nethack-${var.environment}-page-000000000000")
+    error_message = "The buckets must have the names in README.md."
   }
   assert {
     condition     = (var.environment == "prod") == var.is_caching_enabled && (var.environment == "prod") == !var.can_destroy_data

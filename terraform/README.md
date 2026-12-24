@@ -55,10 +55,10 @@ the name of the commit.
 
 ## Looking after it
 
-`terraform/deploy.sh check dev` plays a short game. The commands below use these names; the
-bucket's name is an output of Terraform, or in `aws s3 ls`.
+`terraform/deploy.sh check dev` plays a short game. The commands below use these names:
 
     env=dev; table=nethack-$env; cluster=nethack-$env; service=nethack-$env
+    bucket=nethack-$env-saves-$(aws sts get-caller-identity --query Account --output text)
 
 **What the server says:** `aws logs tail /ecs/nethack-$env --follow`, and the Lambda:
 `aws logs tail /aws/lambda/nethack-$env`.
@@ -86,11 +86,11 @@ when its record has no `owner`. The name is in lower case.
 record of the game, and the number in the object's name is the turn.
 
 1. Make sure that the game isn't running (no `owner`).
-2. `aws s3api list-object-versions --bucket BUCKET --prefix games/ID/`
+2. `aws s3api list-object-versions --bucket $bucket --prefix games/ID/`
 3. Copy the version you want back to its own name:
 
-        aws s3api copy-object --bucket BUCKET --key games/ID/TURN-XXXX \
-            --copy-source 'BUCKET/games/ID/TURN-XXXX?versionId=VERSION'
+        aws s3api copy-object --bucket $bucket --key games/ID/TURN-XXXX \
+            --copy-source "$bucket/games/ID/TURN-XXXX?versionId=VERSION"
 
 4. In the record, set `saved.object` to that name, and `saved.turn` to the turn. `saved.fates` says which
    heroes were dead at that moment (`null` for the living); correct it and `places` if somebody has died

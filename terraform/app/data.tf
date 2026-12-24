@@ -17,7 +17,7 @@ resource "aws_dynamodb_table" "main" {
 }
 
 resource "aws_s3_bucket" "saves" {
-  bucket_prefix = "${local.name}-saves-"
+  bucket        = "${local.name}-saves-${local.account}"
   force_destroy = var.can_destroy_data
 }
 

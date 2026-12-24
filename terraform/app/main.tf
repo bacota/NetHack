@@ -30,6 +30,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   name        = "nethack-${var.environment}"
+  account     = data.aws_caller_identity.current.account_id # makes the buckets' names unique
   sources     = "${path.module}/../../multihero"
   origin_name = "origin.${var.domain_name}"
   server_port = 8080

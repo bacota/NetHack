@@ -317,6 +317,8 @@ lock files of the providers are committed.
 - `can_destroy_data` sets `force_destroy` of the buckets and, reversed, the deletion protection of the
   table. In production `terraform destroy` therefore stops at the saved games.
 - `image_tag` is set by the script.
+- The buckets are `nethack-<environment>-saves-<account id>` and `nethack-<environment>-page-<account id>`:
+  names of buckets are unique among all accounts, and these are known before anything is created.
 - In git are `dev.tfvars.example` and `prod.tfvars.example`, to be copied.
 
 **Resources of `app`**

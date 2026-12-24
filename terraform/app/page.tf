@@ -8,7 +8,7 @@ locals {
 }
 
 resource "aws_s3_bucket" "page" {
-  bucket_prefix = "${local.name}-page-"
+  bucket        = "${local.name}-page-${local.account}"
   force_destroy = true # nothing in it that isn't in git
 }
 
