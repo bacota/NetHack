@@ -20,8 +20,10 @@ export async function eventually(probe, what) {
     return assert.fail(`timeout: ${what}`);
 }
 
-export async function join(container, names) {
-    const client = await Client.open(container.url, { origin: container.origin });
+const open = ({ url, origin }) => Client.open(url, { origin });
+
+export async function join(container, names, connect = open) {
+    const client = await connect(container);
     client.send({ type: 'join', ...names, client: 'terminal' });
     await client.message('hello');
     return client;
@@ -30,7 +32,7 @@ export async function join(container, names) {
 export const turn = (client) => Number(/T:(\d+)/.exec(client.text())?.[1] ?? 0);
 
 // all are at a command
-async function settle(clients) {
+export async function settle(clients) {
     for (;;) {
         await Promise.all(clients.map((c) => c.until(() => /T:\d+|--More/.test(c.text()), 'the map')));
         await Promise.all(clients.map((c) => c.quiet()));
@@ -41,11 +43,11 @@ async function settle(clients) {
     }
 }
 
-export async function begin({ world, container, game = 'Game', players = 1 }) {
+export async function begin({ world, container, game = 'Game', players = 1, connect }) {
     await world.create(game, players);
     const clients = [];
     for (const hero of HEROES.slice(0, players)) {
-        const client = await join(container, { game });
+        const client = await join(container, { game }, connect);
         client.send({ type: 'hero', race: 'human', options: OPTIONS, ...hero });
         clients.push(client);
     }
