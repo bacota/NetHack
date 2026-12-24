@@ -19,8 +19,8 @@ export class Client {
     });
     #checks = new Set();
 
-    static async open(url, { origin = url } = {}) {
-        const ws = new WebSocket(`${url.replace('http', 'ws')}/play`, { origin });
+    static async open(url, { origin = url, ...more } = {}) {
+        const ws = new WebSocket(`${url.replace('http', 'ws')}/play`, { origin, ...more });
         const client = new Client(ws);
         await new Promise((resolve, reject) => {
             ws.once('open', resolve);

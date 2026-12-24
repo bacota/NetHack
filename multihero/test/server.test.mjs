@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import headless from '@xterm/headless';
+import serialize from '@xterm/addon-serialize';
 import { startServer } from '../server/host.mjs';
 import { Screen } from '../server/clients/terminal.mjs';
 import { buildEngine } from './lib/build.mjs';
@@ -422,6 +424,111 @@ test('a screen that is closed shows nothing to somebody who has just come', asyn
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(sent, []);
     assert.equal(warn.mock.callCount(), 0);
+});
+
+// a client whose network takes data only when the test says so
+function slowClient() {
+    const term = new headless.Terminal({
+        rows: 24, cols: 80, scrollback: 0, convertEol: true, allowProposedApi: true,
+    });
+    const serializer = new serialize.SerializeAddon();
+    term.loadAddon(serializer);
+    const queue = [];
+    const settled = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+    const client = {
+        term, queue,
+        send: (data, onSent) => queue.push({ data, onSent }),
+        receive() {
+            const { data, onSent } = queue.shift();
+            term.write(data);
+            onSent();
+        },
+        // until nothing more comes
+        async receiveAll() {
+            for (await settled(); queue.length; await settled())
+                while (queue.length)
+                    client.receive();
+        },
+        shown: () => new Promise((resolve) => {
+            term.write('', () => resolve(serializer.serialize()));
+        }),
+    };
+    return client;
+}
+
+test('a slow client gets the present screen instead of all that led to it', async () => {
+    const screen = new Screen({ rows: 24, cols: 80, toEngine() {} });
+    const [slow, other] = [slowClient(), slowClient()];
+    screen.attach(slow.send);
+    screen.attach(other.send);
+    await Promise.all([slow.receiveAll(), other.receiveAll()]);
+    const redraw = (n) => Buffer.from(`\x1b[H\x1b[2J${`screen ${n} `.padEnd(79, '.')}\n`.repeat(20));
+    for (let n = 1; n <= 100; n++) {
+        screen.output(redraw(n));
+        await other.receiveAll();
+    }
+    const waiting = slow.queue.reduce((sum, { data }) => sum + data.length, 0);
+    assert.ok(waiting < 10_000, `${waiting} bytes wait`);
+    while (slow.queue.length)
+        slow.receive();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(slow.queue.length, 1);
+    slow.receive();
+    assert.match(await slow.shown(), /screen 100 /);
+    assert.equal(await slow.shown(), await other.shown());
+    screen.output(Buffer.from('and more'));     // as it comes again
+    assert.deepEqual(slow.queue.map(({ data }) => String(data)), ['and more']);
+    screen.close();
+});
+
+test('a client that comes in the middle of an escape sequence sees no part of it', async () => {
+    const output = '\x1b[2;3H\x1b[31mred\x1b(B';
+    for (let at = 1; at < output.length; at++) {
+        const screen = new Screen({ rows: 24, cols: 80, toEngine() {} });
+        const [early, late] = [slowClient(), slowClient()];
+        screen.attach(early.send);
+        screen.output(Buffer.from(output.slice(0, at)));
+        screen.attach(late.send);
+        await late.receiveAll();
+        screen.output(Buffer.from(output.slice(at)));
+        await Promise.all([early.receiveAll(), late.receiveAll()]);
+        assert.equal(await late.shown(), await early.shown(), `cut at ${at}`);
+        screen.close();
+    }
+});
+
+test('however slow a client is, it ends with the right screen', async () => {
+    let state = 1;
+    const random = (n) => {
+        state = (state * 48271) % 2147483647;
+        return state % n;
+    };
+    const pieces = [
+        () => `\x1b[${1 + random(24)};${1 + random(80)}H`, () => `\x1b[${random(8) + 30}m`,
+        () => ['\x1b[7m', '\x1b[1m', '\x1b[0m', '\x1b[K', '\x1b[J', '\x1b(B', '\n', '\r'][random(8)],
+        () => 'abcdefghij'.repeat(1 + random(8)), () => '@',
+    ];
+    for (let round = 0; round < 40; round++) {
+        const screen = new Screen({ rows: 24, cols: 80, toEngine() {} });
+        const [slow, other] = [slowClient(), slowClient()];
+        screen.attach(slow.send);
+        await other.receiveAll();
+        const all = Buffer.from(Array.from({ length: 1500 }, () => pieces[random(5)]()).join(''));
+        // cut anywhere, also within an escape sequence
+        for (let at = 0; at < all.length;) {
+            const end = Math.min(all.length, at + 1 + random(400));
+            screen.output(all.subarray(at, end));
+            other.term.write(all.subarray(at, end));
+            at = end;
+            for (let n = random(4) ? 0 : random(40); n > 0 && slow.queue.length; n--)
+                slow.receive();
+            if (!random(4))
+                await new Promise(setImmediate);
+        }
+        await slow.receiveAll();
+        assert.equal(await slow.shown(), await other.shown(), `round ${round}`);
+        screen.close();
+    }
 });
 
 test('no engine is left behind', { skip: process.platform !== 'linux' }, async () => {

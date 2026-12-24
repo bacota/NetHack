@@ -45,6 +45,7 @@ const MAX_MESSAGE_BYTES = 16 * 1024;
 const MESSAGES_PER_SECOND = 100;
 const WRONG_PASSWORD_MS = 1000;
 const JOIN_MS = 30_000;
+const PING_MS = 30_000;
 const DAY_MS = 24 * 3600 * 1000;
 const BUILDS = '.engines';      // in the directory of the games
 
@@ -71,13 +72,15 @@ async function serveFile(req, res) {
 //   password   needed to create a game; without one nobody can
 //   origins    origins of pages that may connect, besides the server's own
 //   graceMs    how long a game waits for a player who has gone
+//   pingMs     how often to check that a client is still there
 //   minActionSeconds  the shortest time limit for an action
 //   canDebug   allow games in wizard mode, for tests
 //   engineEnv  more environment variables for the engine, for tests
 //   log        a function that takes a line
 export async function startServer({
     port = 8080, host = '127.0.0.1', engineDir, gamesDir, password = '', origins = [],
-    graceMs = 120_000, minActionSeconds = 10, canDebug = false, engineEnv = {}, log = console.error,
+    graceMs = 120_000, pingMs = PING_MS, minActionSeconds = 10, canDebug = false, engineEnv = {},
+    log = console.error,
 }) {
     const buildsDir = path.join(gamesDir, BUILDS);
     await fs.mkdir(buildsDir, { recursive: true });
@@ -180,10 +183,22 @@ export async function startServer({
         let work = Promise.resolve();
         const connection = {
             send: (message) => ws.send(JSON.stringify(message)),
-            sendBinary: (data) => ws.send(data),
+            sendBinary: (data, onSent) => ws.send(data, () => onSent()),
             close: (reason) => ws.close(1000, reason),
         };
         const refill = setInterval(() => { budget = MESSAGES_PER_SECOND; }, 1000);
+        // a computer that has lost its network doesn't say goodbye; browsers
+        // answer a ping by themselves
+        let isAnswered = true;
+        ws.on('pong', () => { isAnswered = true; });
+        const pinger = setInterval(() => {
+            if (!isAnswered) {
+                ws.terminate();
+                return;
+            }
+            isAnswered = false;
+            ws.ping();
+        }, pingMs);
         const joinTimer = setTimeout(() => { if (!game) ws.close(1008, 'too slow'); }, JOIN_MS);
 
         async function text(message) {
@@ -248,6 +263,7 @@ export async function startServer({
         ws.on('error', () => {});   // 'close' follows
         ws.on('close', () => {
             clearInterval(refill);
+            clearInterval(pinger);
             clearTimeout(joinTimer);
             work = work.then(() => game?.disconnect({ connection }));
         });

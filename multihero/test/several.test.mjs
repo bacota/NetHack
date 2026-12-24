@@ -337,6 +337,24 @@ describe('players who aren\'t there', LIMITS, () => {
         await closeAll([clients[0], bob]);
     });
 
+    test('a client that has vanished without a word is noticed', async () => {
+        const server = await serve({ pingMs: 300, graceMs: 100 });
+        const { tokens, clients } = await begin({ server });
+        await clients[1].close();
+        // it receives, but answers no ping, like a computer without a network
+        const silent = await Client.open(server.url, { autoPong: false });
+        silent.send({ type: 'join', token: tokens[1], client: 'terminal' });
+        await lobbyIs(clients[0], (m) => m.places[1].isConnected, 'the other is back');
+        assert.equal((await silent.closed).code, 1006);
+        await lobbyIs(clients[0], (m) => !m.places[1].isConnected, 'the other has gone');
+        // and the game goes on without them
+        const before = turn(clients[0]);
+        await playUntil({ clients: [clients[0], null], until: before + 3 });
+        await clients[0].close();
+        await stop(server);
+        assert.deepEqual(server.log, []);
+    });
+
     test('when nobody is left the game is saved', async () => {
         const server = await serve({ graceMs: 50 });
         const { game, clients } = await begin({ server });

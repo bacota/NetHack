@@ -569,6 +569,9 @@ The rest is what `terminal.mjs` does:
 - **Reconnecting.** It also feeds each hero's output to a headless terminal. A client that connects
   gets its serialised screen, then live output. The engine isn't involved and doesn't know that
   anyone left.
+- **Slow clients.** Once more than a screenful (4 KB) waits to be sent, further output for that client
+  is left out. When the rest is on its way, the client gets its serialised screen as it is by then. A
+  message that has been handed to the operating system can't be taken back.
 
 ### 8.4 Creating a game
 
@@ -616,6 +619,9 @@ Encryption is left to a reverse proxy.
 - **Disconnected.** The game waits for a grace period, 2 minutes by default, then the hero is played
   automatically until the player is back. They can be attacked, so leaving doesn't get anyone out
   of a fight.
+- **Vanished.** A computer that sleeps or loses its network doesn't close the connection. The host
+  sends a WebSocket ping every 30 seconds, which browsers answer by themselves, and ends a connection
+  that hasn't answered by the next one. Then the grace period begins.
 - **Set aside.** After 20 consecutive such turns with no hostile monster or hero in view, which the
   engine counts, the hero is taken off the map and no time passes for them. Otherwise they would
   starve while the others play on. They return when the player does (9.1).

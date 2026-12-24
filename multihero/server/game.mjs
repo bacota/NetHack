@@ -252,7 +252,7 @@ export class Game {
         });
     }
 
-    // --- connections: { send(message), sendBinary(data), close(reason) }
+    // --- connections: { send(message), sendBinary(data, onSent), close(reason) }
 
     async connect({ place, kind, connection }) {
         if (!CLIENT_KINDS.has(kind))
@@ -394,7 +394,7 @@ export class Game {
         if (!connection || !this.#screens[place])
             return;
         connection.detach?.();
-        connection.detach = this.#screens[place].attach((data) => connection.sendBinary(data));
+        connection.detach = this.#screens[place].attach(connection.sendBinary);
     }
 
     #sendTurn(connection) {

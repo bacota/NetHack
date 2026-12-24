@@ -13,6 +13,13 @@ export const engineInterface = 'tty';
 // newline, and here there is none
 const EMULATION = { scrollback: 0, convertEol: true, allowProposedApi: true };
 const MAX_TYPED_AHEAD = 256;
+// about one screen: when more than this waits to be sent to a client, the
+// whole screen as it is by then is shorter than all that would follow
+const MAX_UNSENT = 4096;
+const RESET = '\x1bc';
+const SHOW_CURSOR = '\x1b[?25h';
+// output can end in the middle of an escape sequence
+const UNFINISHED = /\x1b(?:[()]|\[[\d;?>]*)?$/;
 const ARROWS = ['\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D'];
 
 // up, down, right or left, in either of the forms that terminals use
@@ -22,7 +29,8 @@ export class Screen {
     #term;
     #serializer = new serialize.SerializeAddon();
     #toEngine;
-    #clients = new Set();
+    #clients = new Set();   // { send, unsent, isBehind, held }
+    #unfinished = '';       // escape sequence at the end of the output
     #typed = [];            // bytes, or { arrow } for an arrow key
     #waiting = null;        // the engine's message, if it needs a key now
 
@@ -36,11 +44,45 @@ export class Screen {
     // from the engine
     output(data) {
         this.#term.write(data);
+        this.#unfinished = UNFINISHED.exec(this.#unfinished + data.toString('latin1'))?.[0] ?? '';
         for (const client of this.#clients)
-            if (client.held)
-                client.held.push(data);
-            else
-                client.send(data);
+            this.#pass({ client, data });
+    }
+
+    // A client that is too slow doesn't get what is out of date: output is
+    // left out until it has received what is on its way, and then it gets the
+    // screen as it is.
+    #pass({ client, data }) {
+        if (client.held)
+            client.held.push(data);
+        else if (client.unsent > MAX_UNSENT)
+            client.isBehind = true;
+        if (client.held || client.isBehind)
+            return;
+        client.unsent += data.length;
+        client.send(data, () => {
+            client.unsent -= data.length;
+            if (client.isBehind && !client.unsent)
+                this.#sendScreen(client);
+        });
+    }
+
+    #sendScreen(client) {
+        client.isBehind = false;
+        client.held = [];
+        const unfinished = this.#unfinished;
+        // the terminal takes in its output later; what comes after this
+        // point is held until the client has the screen as it was
+        this.#term.write('', () => {
+            if (!this.#clients.has(client))
+                return;         // it has gone, or the screen is closed
+            const { held } = client;
+            client.held = null;
+            for (const data of [
+                Buffer.from(RESET + this.#serializer.serialize() + SHOW_CURSOR + unfinished), ...held,
+            ])
+                this.#pass({ client, data });
+        });
     }
 
     // The engine needs a key.  It gets one per message, so that the rest can
@@ -75,21 +117,13 @@ export class Screen {
         this.#toEngine(Buffer.from([byte]));
     }
 
-    // Show the screen to a client that has just connected; send(data) passes
-    // bytes to it.  Returns a function that ends this.
+    // Show the screen to a client that has just connected; send(data, onSent)
+    // passes bytes to it, and calls onSent() later, when they are on their
+    // way.  Returns a function that ends this.
     attach(send) {
-        const client = { send, held: [] };
+        const client = { send, unsent: 0, isBehind: false, held: null };
         this.#clients.add(client);
-        // the terminal takes in its output later; what comes after this
-        // point is held until the client has the screen as it was
-        this.#term.write('', () => {
-            if (!this.#clients.has(client))
-                return;         // it has gone, or the screen is closed
-            send(Buffer.from(`${this.#serializer.serialize()}\x1b[?25h`));
-            for (const data of client.held)
-                send(data);
-            client.held = null;
-        });
+        this.#sendScreen(client);
         return () => this.#clients.delete(client);
     }
 

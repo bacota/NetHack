@@ -42,6 +42,11 @@ from there. The old saved game is replaced only when the new one is complete.
   nothing had happened. After that the others play on: the hero passes turns,
   and is set aside, off the map, once nothing has threatened them for 20 turns.
   No time passes for them, and they return with their player.
+- **A player whose network fails** is noticed within a minute, because their
+  browser no longer answers the server; then the two minutes begin.
+- **A player with a slow network** holds up nobody but the players of the same
+  game. What is out of date by the time it could be sent is left out: they get
+  the present screen instead.
 - **When nobody is left**, the game is saved and stops.
 - **Before the first turn, and in the tutorial**, there is nothing to save yet.
   If the game stops then, it starts again with the same heroes when all players
