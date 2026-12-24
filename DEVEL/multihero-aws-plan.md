@@ -1,6 +1,8 @@
 # Plan: the game for several heroes on AWS
 
-Status: a plan; nothing in it has been built. It continues `multihero-plan.md`, whose sections 8.4
+Status: written and tested as far as that is possible without Docker and without an AWS account. The image
+has never been built by Docker, and nothing has been deployed: section 13, stage 7, says what must be
+measured then. `terraform/README.md` says how to deploy. This continues `multihero-plan.md`, whose sections 8.4
 (creating a game) and 8.5 (identity) it replaces.
 
 ## 1. Goal
@@ -286,10 +288,10 @@ terraform/
   deploy.sh
   shared/              the repository for images; one for both environments
   app/                 everything else
-  environments/        dev.tfvars, prod.tfvars: in .gitignore
+  environments/        dev.tfvars, prod.tfvars: ignored by git (terraform/.gitignore)
 ```
 
-`.gitignore` gets `terraform/environments/*.tfvars`, `.terraform/`, `*.tfstate*` and `*.tfplan`. The
+`terraform/.gitignore` has `environments/*.tfvars`, `.terraform/`, `*.tfstate*` and `*.tfplan`. The
 lock files of the providers are committed.
 
 **Variables**
@@ -315,6 +317,7 @@ lock files of the providers are committed.
 - `can_destroy_data` sets `force_destroy` of the buckets and, reversed, the deletion protection of the
   table. In production `terraform destroy` therefore stops at the saved games.
 - `image_tag` is set by the script.
+- In git are `dev.tfvars.example` and `prod.tfvars.example`, to be copied.
 
 **Resources of `app`**
 
@@ -356,6 +359,8 @@ otherwise the values for production could be applied to development.
 
 - The tag of the image is the commit. For `dev`, files that haven't been committed are allowed; the tag
   then says so.
+- For production the image gets a second tag, `prod-<commit>`. The repository keeps the last 10 of those,
+  and of the others the last 20, so that work on development never pushes out what production runs.
 - The image is pushed before Terraform changes the service, or a running service would look for an
   image that isn't there yet.
 - If games are running, the script says how many and asks. They are saved, the new container starts,

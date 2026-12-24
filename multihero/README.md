@@ -87,6 +87,7 @@ directory for the games, and goes on using it for that game after an update.
 |---|---|
 | `client/` | the page: landing page, waiting room, terminal |
 | `server/` | the server: `host.mjs` has the connections, `games.mjs` the games that are open, `game.mjs` one game, `engine.mjs` its NetHack process, `store-local.mjs` what is kept on disk. On AWS: `container.mjs` instead of `host.mjs`, `store-aws.mjs` instead of `store-local.mjs`, `slot.mjs` the lease that keeps two containers from running the same game, `cloud.mjs` the address and the end of the container |
+| `../terraform/` | how it gets to AWS; its `README.md` says how to do that |
 | `container/` | the image for AWS, and `supervisor.sh`, which starts the server again if it dies |
 | `lambda/` | the Lambda on AWS that answers the landing page and starts the container |
 | `shared/` | what the server has in common with it (`DEVEL/multihero-aws-plan.md`): who may create, join or rejoin which game; `registry.mjs` is the table on DynamoDB |
@@ -122,4 +123,7 @@ and `NH_TESTSEEDS` says how many.
 | `aws` | games that move from one container to the next, uploads that fail, containers that die or lose their games, with a stand-in for S3 |
 | `container` | the container for AWS as a whole: its supervisor and the server as processes of their own, killed, frozen, and stopped with 40 games. `NH_TESTCONTAINER` runs the same tests in an image |
 | `lambda` | the Lambda, with every state that the container may be in |
+| `terraform`, `deploy` | the files in `../terraform` and its script, without AWS |
 | `browser/` | the client in Chromium |
+
+`test/check.mjs URL` plays a short game on a server that is running somewhere.
