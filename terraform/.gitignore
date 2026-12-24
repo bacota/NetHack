@@ -1,0 +1,5 @@
+# the values of the environments: domain names, ids of the account
+environments/*.tfvars
+.terraform/
+*.tfstate*
+*.tfplan
