@@ -553,8 +553,8 @@ One WebSocket per player. **Text messages are JSON** and the same for every kind
 
 | Direction | Messages |
 |---|---|
-| Server to client | `created` (a link per place), `hello` (game, place, protocol version, engine build), `lobby` (places, heroes, who is connected), `waiting` (whose turn, time left), `vote`, `ended` (with the end-of-game text), `error` |
-| Client to server | `create` (password, number of places, settings), `join` (token, kind of client and its version), `hero` (name, role, race, gender, alignment, options), `start`, `vote`, `chat` |
+| Server to client | `created` (a link per place), `hello` (game, place, protocol version, engine build), `lobby` (places, heroes, who is connected), `waiting` (whose turn, time left), `vote`, `ended` (with the end-of-game text), `error`, `pong` |
+| Client to server | `create` (password, number of places, settings), `join` (token, kind of client and its version), `hero` (name, role, race, gender, alignment, options), `start`, `vote`, `chat`, `ping` |
 
 **Binary messages belong to the kind of client** given in `join`. For the terminal they are terminal
 bytes, in both directions. The host answers `error` if it doesn't know the kind, if the game's
@@ -621,7 +621,10 @@ Encryption is left to a reverse proxy.
   of a fight.
 - **Vanished.** A computer that sleeps or loses its network doesn't close the connection. The host
   sends a WebSocket ping every 30 seconds, which browsers answer by themselves, and ends a connection
-  that hasn't answered by the next one. Then the grace period begins.
+  that hasn't answered by the next one. Then the grace period begins. A page can neither send such
+  a ping nor see one, so it has a message of its own, `ping`, which the host answers with `pong` at
+  once. The page sends it every 10 seconds while it is visible, when it becomes visible and when the
+  network is back. Without an answer in 5 seconds it makes a new connection.
 - **Set aside.** After 20 consecutive such turns with no hostile monster or hero in view, which the
   engine counts, the hero is taken off the map and no time passes for them. Otherwise they would
   starve while the others play on. They return when the player does (9.1).

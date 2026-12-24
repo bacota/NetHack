@@ -231,19 +231,22 @@ export async function startServer({
             }
         }
 
-        async function handle(data, isBinary) {
+        // the message in a text, or an empty one
+        function parse(data) {
             try {
-                if (isBinary) {
-                    game?.binary({ place: game.placeOf(playerId), data });
-                    return;
-                }
-                let message;
-                try {
-                    message = JSON.parse(data);
-                } catch {
-                    message = null;
-                }
-                await text(message !== null && typeof message === 'object' ? message : {});
+                const message = JSON.parse(data);
+                return message !== null && typeof message === 'object' ? message : {};
+            } catch {
+                return {};
+            }
+        }
+
+        async function handle(message, isBinary) {
+            try {
+                if (isBinary)
+                    game?.binary({ place: game.placeOf(playerId), data: message });
+                else
+                    await text(message);
             } catch (err) {
                 if (!(err instanceof PlayerError))
                     log(err.stack);
@@ -255,10 +258,15 @@ export async function startServer({
         }
 
         ws.on('message', (data, isBinary) => {
-            if (--budget < 0)
+            if (--budget < 0) {
                 ws.close(1008, 'too many messages');
+                return;
+            }
+            const message = isBinary ? data : parse(data);
+            if (!isBinary && message.type === 'ping')
+                connection.send({ type: 'pong' });  // at once, whatever is being done
             else    // one after the other, in order
-                work = work.then(() => handle(data, isBinary));
+                work = work.then(() => handle(message, isBinary));
         });
         ws.on('error', () => {});   // 'close' follows
         ws.on('close', () => {

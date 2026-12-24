@@ -43,7 +43,9 @@ from there. The old saved game is replaced only when the new one is complete.
   and is set aside, off the map, once nothing has threatened them for 20 turns.
   No time passes for them, and they return with their player.
 - **A player whose network fails** is noticed within a minute, because their
-  browser no longer answers the server; then the two minutes begin.
+  browser no longer answers the server; then the two minutes begin. Their page
+  checks the connection too, every ten seconds and when it is shown again, and
+  makes a new one if the server doesn't answer.
 - **A player with a slow network** holds up nobody but the players of the same
   game. What is out of date by the time it could be sent is left out: they get
   the present screen instead.

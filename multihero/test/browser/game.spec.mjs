@@ -7,9 +7,18 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { startServer } from '../../server/host.mjs';
 import { buildEngine } from '../lib/build.mjs';
+import { Client } from '../lib/client.mjs';
 
 let server;
 let gamesDir;
+
+async function createGame() {
+    const client = await Client.open(server.url);
+    client.send({ type: 'create', password: 'xyzzy', places: 1 });
+    const { tokens } = await client.message('created');
+    await client.close();
+    return { url: server.url, tokens };
+}
 
 test.beforeAll(async () => {
     const engine = await buildEngine({ name: 'current' });
@@ -96,6 +105,45 @@ test('create a game, play it, and come back', async ({ page }) => {
     await skipMore(page);
     await shows(page, /Alice the Hatamoto/);
     await page.screenshot({ path: test.info().outputPath('game.png') });
+    expect(problems).toEqual([]);
+});
+
+test('a page whose connection has died without a word connects again', async ({ page }) => {
+    const problems = watch(page);
+    let connections = 0;
+    let isDead = false;     // the first connection: nothing gets through, nor does its end
+    await page.routeWebSocket(/\/play$/, (ws) => {
+        const isFirst = ++connections === 1;
+        const upstream = ws.connectToServer();
+        const pass = (to) => (data) => { if (!(isFirst && isDead)) to.send(data); };
+        ws.onMessage(pass(upstream));
+        upstream.onMessage(pass(ws));
+        upstream.onClose((code, reason) => { if (!(isFirst && isDead)) ws.close({ code, reason }); });
+    });
+    const { url, tokens } = await createGame();
+    await page.goto(`${url}/#${tokens[0]}`);
+    await page.getByLabel('Name', { exact: true }).fill('Dora');
+    await page.getByLabel('Role').selectOption('Samurai');
+    await page.getByLabel('NetHack options').fill('!legacy,!tutorial,!tips,!autopickup,pettype:none,time');
+    await page.getByRole('button', { name: 'Play' }).click();
+    await skipMore(page);
+    const comeBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+    // a connection that works is kept
+    await comeBack();
+    await page.waitForTimeout(6000);
+    expect(connections).toBe(1);
+
+    isDead = true;
+    await comeBack();
+    await expect.poll(() => connections, { timeout: 8000 }).toBe(2);
+    await expect(page.getByRole('alert')).toBeHidden();
+    await shows(page, /Dora the Hatamoto/);
+    await page.keyboard.type('5s');
+    await shows(page, /T:([3-9]|\d\d)/);
+    // and the end of the old one, which the server replaced, does nothing
+    await expect(page.getByRole('status')).toHaveText('Your turn');
+    expect(connections).toBe(2);
     expect(problems).toEqual([]);
 });
 

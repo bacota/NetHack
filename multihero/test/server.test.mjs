@@ -272,6 +272,15 @@ describe('refusals', { concurrency: true }, () => {
         assert.equal((await client.closed).code, 1009);
     });
 
+    test('a ping is answered at once, even while something else is being done', async () => {
+        const client = await Client.open(server.url);
+        client.send({ type: 'create', password: 'plugh' });     // which takes a second
+        client.send({ type: 'ping' });
+        await client.until(() => client.messages.length === 2, 'both answers');
+        assert.deepEqual(client.messages.map(({ type }) => type), ['pong', 'error']);
+        await client.close();
+    });
+
     test('a flood of messages closes the connection', async () => {
         const client = await Client.open(server.url);
         for (let i = 0; i < 300; i++)

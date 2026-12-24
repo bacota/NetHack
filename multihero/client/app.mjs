@@ -6,6 +6,10 @@ import { createTerminal } from './term.mjs';
 
 const RETRY_MS = 2000;
 const NOTICE_MS = 10_000;
+// how often to check that the server is still there, and how long it has to
+// answer or to accept a connection
+const CHECK_MS = 10_000;
+const ANSWER_MS = 5000;
 const ASPECTS = [
     ['role', 'roles'], ['race', 'races'], ['gender', 'genders'], ['align', 'alignments'],
 ];
@@ -13,6 +17,7 @@ const ASPECTS = [
 const $ = (id) => document.getElementById(id);
 const token = location.hash.slice(1);
 let socket = null;
+let answerTimer = null;    // while something must come from the server
 let terminal = null;
 let ownPlace = null;
 let rules = null;
@@ -127,6 +132,7 @@ function showProposal(proposal) {
     $('vote-save').hidden = proposal.yes.includes(ownPlace);
 }
 
+const LOST = 'The connection to the server is lost; trying again.';
 const FATES = {
     died: 'Your hero has died.',
     quit: 'Your hero has given up.',
@@ -201,13 +207,49 @@ const onMessage = {
     },
 };
 
+function expectAnswer() {
+    answerTimer ??= setTimeout(giveUp, ANSWER_MS);
+}
+
+function stopExpecting() {
+    clearTimeout(answerTimer);
+    answerTimer = null;
+}
+
+// The browser doesn't notice when the other end has gone without a word, for
+// example while the computer slept.  Pages can't send a WebSocket ping.
+function check() {
+    if (isOver || document.hidden || socket.readyState !== WebSocket.OPEN)
+        return;
+    send({ type: 'ping' });
+    expectAnswer();
+}
+
+// closing a dead connection takes long, so don't wait for it
+function giveUp() {
+    const dead = socket;
+    stopExpecting();
+    showProblem(LOST);
+    connect();
+    dead.close();
+}
+
 function connect() {
     const url = new URL('play', location.href);
     url.protocol = url.protocol.replace('http', 'ws');
     url.hash = '';
-    socket = new WebSocket(url);
+    const own = new WebSocket(url);
+    socket = own;
     socket.binaryType = 'arraybuffer';
-    socket.addEventListener('open', () => {
+    expectAnswer();
+    // nothing from a connection that has been given up counts any more
+    const on = (type, listener) => own.addEventListener(type, (event) => {
+        if (socket !== own)
+            return;
+        stopExpecting();
+        listener(event);
+    });
+    on('open', () => {
         showProblem('');
         // the server sends the whole screen
         terminal?.reset();
@@ -216,7 +258,7 @@ function connect() {
         else
             show('create');
     });
-    socket.addEventListener('message', ({ data }) => {
+    on('message', ({ data }) => {
         if (typeof data === 'string') {
             const message = JSON.parse(data);
             onMessage[message.type]?.(message);
@@ -224,13 +266,13 @@ function connect() {
             terminal?.write(new Uint8Array(data));
         }
     });
-    socket.addEventListener('close', ({ reason }) => {
+    on('close', ({ reason }) => {
         if (reason === 'replaced') {
             showProblem('This game is open in another window. Reload the page to play here.');
         } else if (reason === 'started without you') {
             showProblem('The game has started without you.');
         } else if (!isOver) {
-            showProblem('The connection to the server is lost; trying again.');
+            showProblem(LOST);
             setTimeout(connect, RETRY_MS);
         }
     });
@@ -266,6 +308,9 @@ for (const [id, on, yes] of [['vote-start', 'start', true], ['vote-save', 'save'
 for (const [key] of ASPECTS)
     $(key).addEventListener('change', updateChoices);
 window.addEventListener('hashchange', () => location.reload());
+setInterval(check, CHECK_MS);
+window.addEventListener('online', check);
+document.addEventListener('visibilitychange', check);
 // for the browser tests
 globalThis.multihero = { screenText: () => terminal?.text() ?? [] };
 connect();
