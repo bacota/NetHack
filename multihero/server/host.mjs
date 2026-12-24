@@ -22,24 +22,13 @@ import { loadRoles } from './roles.mjs';
 import { LocalStore } from './store-local.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const xterm = path.join(root, 'node_modules', '@xterm', 'xterm');
-
-const HTML = 'text/html; charset=utf-8';
-const SCRIPT = 'text/javascript; charset=utf-8';
-const CSS = 'text/css; charset=utf-8';
-const FILES = new Map([
-    ['/', { file: path.join(root, 'client', 'index.html'), type: HTML }],
-    ['/app.mjs', { file: path.join(root, 'client', 'app.mjs'), type: SCRIPT }],
-    ['/term.mjs', { file: path.join(root, 'client', 'term.mjs'), type: SCRIPT }],
-    ['/style.css', { file: path.join(root, 'client', 'style.css'), type: CSS }],
-    ['/xterm.mjs', { file: path.join(xterm, 'lib', 'xterm.mjs'), type: SCRIPT }],
-    ['/xterm.css', { file: path.join(xterm, 'css', 'xterm.css'), type: CSS }],
-]);
+// the files of the page; terraform/app/page.tf reads the same list
+const page = JSON.parse(await fs.readFile(path.join(root, 'client', 'files.json'), 'utf8'));
+const FILES = new Map(page.files.map(({ path: url, file, type }) =>
+    [url, { file: path.join(root, file), type }]));
 const HEADERS = {
     // xterm.js makes style elements
-    'content-security-policy': "default-src 'none'; script-src 'self'; "
-        + "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
-        + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    'content-security-policy': page.contentSecurityPolicy,
     'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff',
     'cache-control': 'no-cache',

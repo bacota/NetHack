@@ -229,12 +229,12 @@ describe('slots', { skip: isDynamoMissing, concurrency: true }, () => {
         assert.equal(starts, 4);
     });
 
-    test('a start that fails is tried again later', async () => {
+    test('a start that fails is tried again by the next request', async () => {
         const registry = await newRegistry();
         const find = (now, start) => registry.findServer({ slot: 1, start, now });
         await assert.rejects(find(NOW, async () => { throw new Error('ECS says no'); }), /ECS says no/);
         let hasStarted = false;
-        await find(NOW + 121_000, async () => { hasStarted = true; });
+        await find(NOW + 2000, async () => { hasStarted = true; });
         assert.equal(hasStarted, true);
     });
 

@@ -50,6 +50,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=modules /app ./
 COPY multihero/server server
+COPY multihero/client/files.json client/
 COPY multihero/shared shared
 COPY multihero/container/supervisor.sh multihero/container/health.sh container/
 COPY --from=engine /engine /engine

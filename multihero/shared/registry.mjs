@@ -176,8 +176,21 @@ export class Registry {
                 ':starting': 'starting', ':now': now, ':before': now - START_MS,
                 ...(server?.leaseUntil ? { ':id': server.id, ':until': server.leaseUntil } : {}),
             },
-        })))
-            await start();
+        }))) {
+            try {
+                await start();
+            } catch (err) {
+                // the next request shouldn't have to wait
+                await this.#tryTo(new UpdateCommand({
+                    TableName: this.#table, Key: serverKey(slot),
+                    UpdateExpression: 'REMOVE #requestedAt',
+                    ConditionExpression: '#requestedAt = :now',
+                    ExpressionAttributeNames: names('requestedAt'),
+                    ExpressionAttributeValues: { ':now': now },
+                }));
+                throw err;
+            }
+        }
         return 'starting';
     }
 

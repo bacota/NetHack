@@ -1,0 +1,11 @@
+{
+    "contentSecurityPolicy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "files": [
+        { "path": "/", "file": "client/index.html", "type": "text/html; charset=utf-8" },
+        { "path": "/app.mjs", "file": "client/app.mjs", "type": "text/javascript; charset=utf-8" },
+        { "path": "/term.mjs", "file": "client/term.mjs", "type": "text/javascript; charset=utf-8" },
+        { "path": "/style.css", "file": "client/style.css", "type": "text/css; charset=utf-8" },
+        { "path": "/xterm.mjs", "file": "node_modules/@xterm/xterm/lib/xterm.mjs", "type": "text/javascript; charset=utf-8" },
+        { "path": "/xterm.css", "file": "node_modules/@xterm/xterm/css/xterm.css", "type": "text/css; charset=utf-8" }
+    ]
+}

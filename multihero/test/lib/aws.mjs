@@ -151,8 +151,12 @@ export async function startServices() {
             send(res, 'text/xml', xml(`<GetChangeResponse>${change(isDone ? 'INSYNC' : 'PENDING')}</GetChangeResponse>`));
         } else if (/UpdateService$/.test(req.headers['x-amz-target'])) {
             const { cluster, service, desiredCount } = JSON.parse(body);
-            await call(`${cluster} ${service} ${desiredCount}`);
-            send(res, 'application/x-amz-json-1.1', '{}');
+            status = await call(`${cluster} ${service} ${desiredCount}`);
+            if (status)
+                res.writeHead(status, { 'content-type': 'application/x-amz-json-1.1' })
+                    .end('{"__type":"ServerException"}');
+            else
+                send(res, 'application/x-amz-json-1.1', '{}');
         } else {
             services.calls.push(`unknown: ${req.method} ${req.url} ${body}`);
             res.writeHead(400).end();

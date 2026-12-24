@@ -8,7 +8,7 @@
 import { createTerminal } from './term.mjs';
 
 const RETRY_MS = 2000;
-// after a lost connection
+// after a lost connection, or while the server starts
 const GIVE_UP_MS = 5 * 60_000;
 const NOTICE_MS = 10_000;
 // how often to check that the server is still there, and how long it has to
@@ -26,6 +26,7 @@ const $ = (id) => document.getElementById(id);
 let session = null;
 let isPlaying = false;      // the server has said hello on this connection
 let lostSince = null;       // when the connection was lost
+let startingSince = null;   // when the server was first said to be starting
 let retryTimer = null;
 let socket = null;
 let answerTimer = null;    // while something must come from the server
@@ -194,6 +195,7 @@ const onMessage = {
     hello(message) {
         isPlaying = true;
         lostSince = null;
+        startingSince = null;
         ownPlace = message.place;
         rules = message.rules;
         isOver = false;
@@ -402,6 +404,12 @@ async function enter() {
         showProblem('');
         showWaiting('The server is starting. This takes about a minute.');
         lostSince = null;
+        startingSince ??= Date.now();
+        if (Date.now() - startingSince > GIVE_UP_MS) {
+            showWaiting('');
+            offerReturn('The server doesn\'t start.', 'Try again');
+            return;
+        }
         retryTimer = setTimeout(enter, RETRY_MS);
         return;
     }
@@ -501,6 +509,7 @@ for (const choice of document.querySelectorAll('input[name=action]'))
     choice.addEventListener('change', updateForm);
 $('return-button').addEventListener('click', () => {
     lostSince = null;
+    startingSince = null;
     enter();
 });
 $('link').addEventListener('focus', () => $('link').select());

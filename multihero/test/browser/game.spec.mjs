@@ -216,6 +216,42 @@ test('nobody makes a move', async ({ page }) => {
     await rm(`${gamesDir}-idle`, { recursive: true, force: true });
 });
 
+test('the server must be started first', async ({ page }) => {
+    const problems = watch(page);
+    let isStarting = true;
+    const asked = [];
+    // as the Lambda on AWS answers
+    await page.route('**/api/play', async (route) => {
+        const response = await route.fetch();
+        asked.push(route.request().postDataJSON().action);
+        await (isStarting ? route.fulfill({ response, json: { server: 'starting' } }) : route.fulfill({ response }));
+    });
+    await page.clock.install();
+    await page.goto(server.url);
+    await submit({ page, action: CREATE, game: 'Patience', players: 1 });
+    await expect(page.getByText('The server is starting.')).toBeVisible();
+    for (const n of [2, 3]) {
+        await page.clock.runFor(2100);
+        await expect.poll(() => asked.length).toBe(n);
+    }
+    expect(asked).toEqual(['create', 'join', 'join']);
+    // it isn't asked for ever
+    await page.clock.fastForward(6 * 60_000);
+    const again = page.getByRole('button', { name: 'Try again' });
+    await expect(again).toBeVisible();
+    await expect(page.getByText('The server is starting.')).toBeHidden();
+    const { length } = asked;
+    await page.clock.runFor(10_000);
+    expect(asked.length).toBe(length);
+    await again.click();
+    await expect(page.getByText('The server is starting.')).toBeVisible();
+    isStarting = false;
+    await page.clock.runFor(2100);
+    await expect(page.locator('#lobby')).toBeVisible();
+    await expect(page.getByText('The server is starting.')).toBeHidden();
+    expect(problems).toEqual([]);
+});
+
 test('two players in one game', async ({ browser }) => {
     const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
     // contexts share nothing, like the browsers of two people
