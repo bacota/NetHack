@@ -39,6 +39,18 @@ async function stop(running) {
     await running.close();
 }
 
+// a server in a process of its own
+async function spawnServer(dir) {
+    const child = spawn(process.execPath, [
+        new URL('../server/host.mjs', import.meta.url).pathname,
+        '--engine', engineDir, '--games', dir, '--port', '0',
+    ], { env: { ...process.env, MULTIHERO_PASSWORD: PASSWORD }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const url = await new Promise((resolve) => {
+        child.stdout.on('data', (data) => resolve(/http:\S+?(?=\/\s)/.exec(data)[0]));
+    });
+    return { child, url };
+}
+
 async function createGame({ on = server, ...more } = {}) {
     const client = await Client.open(on.url);
     client.send({ type: 'create', password: PASSWORD, ...more });
@@ -78,6 +90,8 @@ async function skipMore(client) {
 const turn = (client) => Number(/T:(\d+)/.exec(client.text())[1]);
 const enginePid = async (game) => JSON.parse(
     await fs.readFile(path.join(gamesDir, game, 'game.json'), 'utf8')).pid;
+const stateOf = async (dir, game) => JSON.parse(
+    await fs.readFile(path.join(dir, game, 'game.json'), 'utf8')).state;
 const saves = (game) => fs.readdir(path.join(gamesDir, game, 'save'));
 
 async function eventually(probe, what) {
@@ -99,7 +113,7 @@ before(async () => {
 after(async () => {
     await Client.closeAll();
     await Promise.all([...servers].map(stop));
-    for (const suffix of ['', '-none', '-grace', '-stop', '-kill'])
+    for (const suffix of ['', '-none', '-grace', '-stop', '-kill', '-story', '-tutorial', '-early'])
         await fs.rm(gamesDir + suffix, { recursive: true, force: true });
 });
 
@@ -310,15 +324,63 @@ describe('interruptions', { concurrency: true }, () => {
         await fs.rm(dir, { recursive: true });
     });
 
+    // nothing can be saved yet
+    for (const [when, suffix, options, pattern] of [
+        ['while the story is shown', '-story', '!tutorial,pettype:none', /Book of Odin/],
+        ['in the tutorial', '-tutorial', 'tutorial,!legacy,!tips,pettype:none', /Tutorial:1/],
+    ])
+        test(`a game that is stopped ${when} starts again`, async () => {
+            const dir = `${gamesDir}${suffix}`;
+            const sees = async (client) => {
+                while (suffix === '-tutorial' && !pattern.test(client.text())) {
+                    await client.quiet();
+                    if (/--More/.test(client.text()))
+                        client.type('\n');
+                }
+                await client.screen(pattern);
+            };
+            const first = await start({ gamesDir: dir, graceMs: 100 });
+            const { game, token } = await createGame({ on: first });
+            const client = await join(token, first);
+            client.send({ type: 'hero', name: 'Olivia', options, ...VALKYRIE });
+            await sees(client);
+            await client.close();           // nobody is left
+            await eventually(async () => await stateOf(dir, game) === 'gathering', 'the engine stops');
+            const again = await join(token, first);
+            await sees(again);              // without choosing a hero again
+            await stop(first);
+            assert.equal(await stateOf(dir, game), 'gathering');
+            const second = await start({ gamesDir: dir });
+            const last = await join(token, second);
+            await sees(last);
+            await skipMore(last);
+            assert.match(last.text(), /Olivia/);
+            await last.close();
+            await stop(second);
+            await fs.rm(dir, { recursive: true });
+        });
+
+    test('a server that is killed before the first turn too', async () => {
+        const dir = `${gamesDir}-early`;
+        const { child, url } = await spawnServer(dir);
+        const { game, token } = await createGame({ on: { url } });
+        const client = await join(token, { url });
+        client.send({ type: 'hero', name: 'Peggy', options: '!tutorial', ...VALKYRIE });
+        await client.screen(/Book of Odin/);
+        child.kill('SIGKILL');
+        await client.closed;
+        const second = await start({ gamesDir: dir });
+        assert.equal(await stateOf(dir, game), 'gathering');
+        const again = await join(token, second);
+        await again.screen(/Book of Odin/);
+        await again.close();
+        await stop(second);
+        await fs.rm(dir, { recursive: true });
+    });
+
     test('when the server is killed, the engine saves the game', async () => {
         const dir = `${gamesDir}-kill`;
-        const child = spawn(process.execPath, [
-            new URL('../server/host.mjs', import.meta.url).pathname,
-            '--engine', engineDir, '--games', dir, '--port', '0',
-        ], { env: { ...process.env, MULTIHERO_PASSWORD: PASSWORD }, stdio: ['ignore', 'pipe', 'inherit'] });
-        const url = await new Promise((resolve) => {
-            child.stdout.on('data', (data) => resolve(/http:\S+?(?=\/\s)/.exec(data)[0]));
-        });
+        const { child, url } = await spawnServer(dir);
         const { token, client } = await play({ on: { url }, name: 'Niaj' });
         child.kill('SIGKILL');
         await client.closed;
@@ -348,6 +410,18 @@ test('keys typed ahead are dropped when the hero is attacked', () => {
     waiting(false);
     assert.deepEqual(sent, ['a', 'b', '4', '8']);
     screen.close();
+});
+
+test('a screen that is closed shows nothing to somebody who has just come', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const sent = [];
+    const screen = new Screen({ rows: 24, cols: 80, toEngine() {} });
+    screen.output(Buffer.from('a map'));
+    screen.attach((data) => sent.push(String(data)));
+    screen.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(sent, []);
+    assert.equal(warn.mock.callCount(), 0);
 });
 
 test('no engine is left behind', { skip: process.platform !== 'linux' }, async () => {

@@ -180,6 +180,29 @@ describe('stopping and going on', LIMITS, () => {
         assert.deepEqual(server.log, []);
     });
 
+    test('a game that is stopped before the first turn starts again when all are back', async () => {
+        const first = await serve();
+        const { game, tokens } = await create({ server: first, places: 2 });
+        const choose = async (token, i) => {
+            const client = await join({ server: first, token });
+            client.send({ type: 'hero', options: '!tutorial,pettype:none,time', ...HEROES[i] });
+            return client;
+        };
+        const clients = [await choose(tokens[0], 0), await choose(tokens[1], 1)];
+        await clients[0].screen(/Book of Odin/);
+        await stop(first);
+        assert.equal((await meta({ server: first, game })).state, 'gathering');
+        const second = await serve({ gamesDir: first.gamesDir });
+        const again = [await join({ server: second, token: tokens[1] })];
+        await lobbyIs(again[0], (m) => m.state === 'gathering' && m.places[0].hero.name === 'Alice', 'the lobby');
+        again.unshift(await join({ server: second, token: tokens[0] }));
+        await again[0].screen(/Book of Odin/);
+        await settle(again);
+        assert.match(again[1].text(), /Bob/);
+        await closeAll(again);
+        await stop(second);
+    });
+
     test('one who wants to play on is enough', async () => {
         const server = await serve();
         const { clients } = await begin({ server });

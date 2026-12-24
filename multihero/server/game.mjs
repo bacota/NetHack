@@ -8,7 +8,9 @@
 //   ended
 //
 // The engine writes the saved game now and then, not only when it stops, so
-// after a crash the game goes on from the last one.
+// after a crash the game goes on from the last one.  It can't save before the
+// first turn, or in the tutorial; a game that is stopped then goes back to
+// gathering, and starts again with the same heroes.
 
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -141,12 +143,17 @@ export class Game {
                 game.#noteSave(meta.saved?.turn ?? null);
             else if (file)
                 game.#forgetSinceSave();    // the engine was killed too
-            meta.state = file ? 'saved' : 'ended';
+            meta.state = file ? 'saved' : game.#isUnbegun ? 'gathering' : 'ended';
             await game.#store();
         } else if (meta.state === 'gathering' && meta.saved) {
             meta.state = 'saved';
         }
         return game;
+    }
+
+    // nothing has been saved yet, and nobody has died or left
+    get #isUnbegun() {
+        return !this.#meta.saved && this.#meta.places.every(({ fate }) => !fate);
     }
 
     get id() { return this.#meta.id; }
@@ -325,8 +332,13 @@ export class Game {
     }
 
     async #startIfReady() {
-        if (this.state !== 'gathering' || !this.#meta.saved || this.#starting || this.#isClosing)
+        if (this.state !== 'gathering' || this.#starting || this.#isClosing)
             return;
+        if (!this.#meta.saved) {
+            if (this.#meta.places.every(({ hero }) => hero) && this.#connections.every((c) => c))
+                await this.#start();
+            return;
+        }
         const present = this.#present();
         if (!present.length)
             return;
@@ -422,8 +434,7 @@ export class Game {
         this.#meta.places[place].hero = hero;
         await this.#store();
         this.#sendLobby();
-        if (this.#meta.places.every((p) => p.hero) && this.#connections.every((c) => c))
-            await this.#start();
+        await this.#startIfReady();
     }
 
     #checkGathering() {
@@ -589,9 +600,16 @@ export class Game {
         } else if (isSaved) {
             this.#noteSave(this.#meta.saved?.turn ?? null);
         }
-        this.#meta.state = isSaved ? 'saved' : 'ended';
+        const startsAgain = !isSaved && !isCrash && this.#isUnbegun
+            && (this.#stopReason === 'nobody' || this.#stopReason === 'server');
+        this.#meta.state = isSaved ? 'saved' : startsAgain ? 'gathering' : 'ended';
         delete this.#meta.pid;
         await this.#store();
+        if (startsAgain) {
+            this.#sendLobby();
+            await this.#startIfReady();     // someone may have come back
+            return;
+        }
         if (isSaved && !this.#isClosing && this.#present().length) {
             if (isCrash && this.#hasSavedInRun) {
                 // without a new saved game it could crash forever

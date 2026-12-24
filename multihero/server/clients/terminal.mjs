@@ -83,6 +83,8 @@ export class Screen {
         // the terminal takes in its output later; what comes after this
         // point is held until the client has the screen as it was
         this.#term.write('', () => {
+            if (!this.#clients.has(client))
+                return;         // it has gone, or the screen is closed
             send(Buffer.from(`${this.#serializer.serialize()}\x1b[?25h`));
             for (const data of client.held)
                 send(data);

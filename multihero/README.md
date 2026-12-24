@@ -43,6 +43,9 @@ from there. The old saved game is replaced only when the new one is complete.
   and is set aside, off the map, once nothing has threatened them for 20 turns.
   No time passes for them, and they return with their player.
 - **When nobody is left**, the game is saved and stops.
+- **Before the first turn, and in the tutorial**, there is nothing to save yet.
+  If the game stops then, it starts again with the same heroes when all players
+  are back.
 - **The `S` command** saves a game with one player. With several it is a
   suggestion, and the game is saved when everybody who is there agrees.
 - **A saved game goes on** when everybody is back. If some are missing, the

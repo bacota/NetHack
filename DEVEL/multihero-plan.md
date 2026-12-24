@@ -871,6 +871,10 @@ engine starts. A hero whose player is missing gets the kind they used last. For 
    among those present, and they must be more than half of the living heroes.
 4. If everybody leaves again, it goes back to *saved*. Nothing in the game has changed.
 
+A game that is stopped before the first turn, or in the tutorial, can't be saved. It goes back to
+*gathering* with the heroes that were chosen, and starts again from the beginning when everybody is
+there.
+
 A game without its missing players starts with their heroes **set aside** (9.1). They lose
 nothing by being away, and they join at the start of a turn whenever they return, without a vote.
 
