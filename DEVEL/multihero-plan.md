@@ -553,8 +553,8 @@ One WebSocket per player. **Text messages are JSON** and the same for every kind
 
 | Direction | Messages |
 |---|---|
-| Server to client | `hello` (name of the game, place, protocol version, engine build), `lobby` (places, heroes, who is connected), `waiting` (whose turn, time left), `vote`, `ended` (with the end-of-game text), `error`, `pong` |
-| Client to server | `join` (names of the game and, to come back, of the hero; kind of client), `hero` (name, role, race, gender, alignment, options), `start`, `vote`, `chat`, `ping` |
+| Server to client | `hello` (name of the game, place, protocol version, engine build), `lobby` (places, heroes, who is connected), `waiting` (whose turn, time left), `vote`, `ended` (with the end-of-game text), `idle` (when the game will stop), `error`, `pong` |
+| Client to server | `join` (names of the game and, to come back, of the hero; kind of client), `hero` (name, role, race, gender, alignment, options), `start`, `vote`, `chat`, `stay` (the player is still there), `ping` |
 
 **Binary messages belong to the kind of client** given in `join`. For the terminal they are terminal
 bytes, in both directions. The host answers `error` if it doesn't know the kind, if the game's
@@ -629,6 +629,9 @@ Encryption is left to a reverse proxy.
   engine counts, the hero is taken off the map and no time passes for them. Otherwise they would
   starve while the others play on. They return when the player does (9.1).
 - **Nobody connected**: the game is saved and stopped (12.2).
+- **Nobody makes a move** for 15 minutes: the same, with a warning 5 minutes before. A move is a key, a
+  choice, a vote, a chat message or `stay`, but not a ping. The connections are closed with the reason
+  `idle`, after which the pages don't connect again by themselves.
 - **Who is missing** is visible to all players.
 
 ### 8.7 Adding another kind of client later

@@ -386,6 +386,9 @@ describe('interruptions', { concurrency: true }, () => {
         const { who, client } = await play({ on: first, dir, name: 'Mallory' });
         const text = client.text();
         await stop(first);
+        // so that the page tries again by itself
+        assert.equal((await client.closed).reason, 'server stopped');
+        assert.equal(client.latest.ended, undefined);
         const second = await start({ gamesDir: dir });
         const again = await join(who, second);
         await skipMore(again);

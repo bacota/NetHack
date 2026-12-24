@@ -57,6 +57,19 @@ function offerReturn(text, button = 'Rejoin') {
     $('return').hidden = !text;
 }
 
+// nobody has made a move for a while
+function showIdle(text) {
+    $('idle-text').textContent = text;
+    $('idle').hidden = !text;
+    // for a page in the background
+    document.title = text ? 'Still there? \u2013 NetHack' : 'NetHack';
+}
+
+const minutes = (ms) => {
+    const n = Math.round(ms / 60_000);
+    return n === 1 ? '1 minute' : `${n} minutes`;
+};
+
 const send = (message) => socket.send(JSON.stringify(message));
 
 // --- the address: #join/GAME or #rejoin/GAME/HERO, which holds nothing
@@ -225,8 +238,21 @@ const onMessage = {
         showProblem(`The game had crashed. It goes on from turn ${turn}.`);
         setTimeout(showProblem, NOTICE_MS, '');
     },
-    ended({ state, how, isSaved, log = '' }) {
+    idle({ endsInMs, quietMs }) {
+        const time = new Date(Date.now() + endsInMs)
+            .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const what = $('game').hidden ? 'This waiting room will be closed'
+            : 'The game will be saved and stopped';
+        showIdle(endsInMs === null || isOver ? '' : `Nobody has made a move for ${minutes(quietMs)}. `
+            + `${what} at ${time}. ${howToReturn()}`);
+    },
+    ended({ state, how, isSaved, reason, idleMs, log = '' }) {
         isOver = true;
+        showIdle('');
+        if (reason === 'idle') {
+            stoppedIdle({ state, idleMs });
+            return;
+        }
         showTerminal();
         $('status').textContent = {
             saved: 'The game is saved.',
@@ -252,6 +278,23 @@ const onMessage = {
         $('vote-start').disabled = false;
     },
 };
+
+// the server has stopped the game because nobody made a move
+function stoppedIdle({ state, idleMs }) {
+    const why = `because nobody made a move for ${minutes(idleMs)}`;
+    let what;
+    if ($('game').hidden) {
+        showLanding(session);
+        what = `The waiting room was closed ${why}. The game is still there.`;
+    } else if (state === 'saved') {
+        $('status').textContent = 'The game is saved.';
+        what = `The game was saved ${why}.`;
+    } else {
+        $('status').textContent = 'The game has stopped.';
+        what = `The game was stopped ${why}. It will start again with the same heroes.`;
+    }
+    offerReturn(`${what} ${howToReturn()}`);
+}
 
 function expectAnswer() {
     answerTimer ??= setTimeout(giveUp, ANSWER_MS);
@@ -282,6 +325,7 @@ function giveUp() {
 
 function lost() {
     isPlaying = false;
+    showIdle('');
     lostSince ??= Date.now();
     showWaiting('');
     if (Date.now() - lostSince > GIVE_UP_MS) {
@@ -311,6 +355,7 @@ function refused({ text, canRetry }) {
 
 // no connection, and none that is about to be made
 function abandon() {
+    showIdle('');
     clearTimeout(retryTimer);
     stopExpecting();
     const old = socket;
@@ -466,6 +511,11 @@ $('hero-form').addEventListener('submit', (event) => {
 $('start').addEventListener('click', () => {
     showProblem('');
     send({ type: 'start' });
+});
+$('stay').addEventListener('click', () => {
+    send({ type: 'stay' });
+    if (!$('game').hidden)
+        terminal?.focus();
 });
 for (const [id, on, yes] of [['vote-start', 'start', true], ['vote-save', 'save', true], ['vote-play', 'save', false]])
     $(id).addEventListener('click', () => {

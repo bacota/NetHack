@@ -22,6 +22,7 @@ import { isSameHero, isValidHeroName } from '../shared/names.mjs';
 import { checkJoin, checkRejoin, WEEK_MS } from '../shared/requests.mjs';
 import * as terminal from './clients/terminal.mjs';
 import { Engine, optionLines } from './engine.mjs';
+import { IdleTimer } from './idle.mjs';
 import { checkChoice, completeChoice } from './roles.mjs';
 
 const CLIENT_KINDS = new Map([[terminal.kind, terminal]]);
@@ -74,9 +75,11 @@ export class Game {
     #engine = null;
     #turnOf = null;     // the place the engine waits for
     #starting = null;   // promise
-    #stopReason = null; // 'nobody', 'agreed' or 'server', once it is to stop
+    #stopReason = null; // 'nobody', 'agreed', 'idle' or 'server', once it is to stop
     #isExiting = false; // the engine has ended, and the players aren't told yet
     #isClosing = false;
+    #isDismissing = false;
+    #idle;              // no moves for a while
     #graceTimers = [];  // for each place whose player has gone
     #isAside = [];      // for each place: the hero is off the map
     #isSlow = [];       // for each place: played automatically until they type
@@ -92,6 +95,13 @@ export class Game {
         this.#server = server;
         this.#meta = meta;
         this.#connections = meta.places.map(() => null);
+        this.#idle = new IdleTimer({
+            idleMs: server.idleMs, warningMs: server.idleWarningMs, handlers: {
+                warn: () => this.#broadcastIdle(),
+                calm: () => this.#broadcastIdle(),
+                end: () => this.#stopIdle(),
+            },
+        });
     }
 
     // a game whose record says that it hasn't started, or that an earlier
@@ -106,7 +116,8 @@ export class Game {
                 await new Promise((resolve) => setTimeout(resolve, 100));
             delete record.pid;
             const file = await game.#saveFile();
-            if (file && file.mtimeMs > Date.parse(record.saved?.at ?? 0))
+            // the time in the record has no fractions of milliseconds
+            if (file && Math.floor(file.mtimeMs) > Date.parse(record.saved?.at ?? 0))
                 game.#noteSave(record.saved?.turn ?? null);
             else if (file)
                 game.#forgetSinceSave();    // the engine was killed too
@@ -155,6 +166,15 @@ export class Game {
 
     get #isBusy() {
         return this.#engine !== null || this.#starting !== null || this.#isExiting;
+    }
+
+    // the game has started, stopped, or lost or got a player
+    #changed() {
+        if (this.isActive && !this.#isClosing)
+            this.#idle.start();
+        else
+            this.#idle.stop();
+        this.#server.changed(this);
     }
 
     // -1 if it has none any more
@@ -256,8 +276,12 @@ export class Game {
             this.#showScreen(place);
             this.#sendTurn(connection);
         } else {
+            this.#idle.move();
             await this.#startIfReady();
         }
+        this.#changed();
+        if (this.#idle.endsInMs !== null)
+            connection.send(this.#idleMessage());
     }
 
     #findPlace(hero) {
@@ -300,7 +324,7 @@ export class Game {
         this.#stopIfAgreed();
         this.#startIfReady()
             .catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`))
-            .finally(() => this.#server.changed(this));
+            .finally(() => this.#changed());
     }
 
     // a player hasn't come back
@@ -309,6 +333,48 @@ export class Game {
             this.#engine?.setAway(place);
         else
             this.#requestStop('nobody');
+    }
+
+    // --- no moves
+
+    // from a client: a key, a choice, a vote, a chat message, or that they
+    // are still there
+    move() {
+        this.#idle.move();
+    }
+
+    #idleMessage() {
+        const { idleMs, idleWarningMs } = this.#server;
+        return { type: 'idle', endsInMs: this.#idle.endsInMs, quietMs: idleMs - idleWarningMs };
+    }
+
+    #broadcastIdle() {
+        this.#broadcast(this.#idleMessage());
+    }
+
+    #stopIdle() {
+        if (this.#engine)
+            this.#requestStop('idle');
+        else if (this.#starting)
+            this.#idle.start();
+        else if (this.state === 'gathering')
+            this.#dismiss();
+    }
+
+    // Send everybody away.  They can come back, but their pages don't by
+    // themselves, or a forgotten one would keep the server running for ever.
+    #dismiss() {
+        const { state } = this;
+        this.#isDismissing = true;      // nobody votes any more
+        for (const connection of [...this.#connections])
+            if (connection) {
+                connection.send({
+                    type: 'ended', state, reason: 'idle', idleMs: this.#server.idleMs,
+                });
+                connection.close('idle');
+                this.disconnect({ connection });
+            }
+        this.#isDismissing = false;
     }
 
     // --- going on with a saved game, and stopping
@@ -323,7 +389,7 @@ export class Game {
     }
 
     async #startIfReady() {
-        if (this.state !== 'gathering' || this.#starting || this.#isClosing)
+        if (this.state !== 'gathering' || this.#starting || this.#isClosing || this.#isDismissing)
             return;
         if (!this.#meta.saved) {
             if (this.#meta.places.every(({ hero }) => hero) && this.#connections.every((c) => c))
@@ -462,7 +528,7 @@ export class Game {
     #start() {
         this.#starting ??= this.#startEngine().finally(() => {
             this.#starting = null;
-            this.#server.changed(this);
+            this.#changed();
         });
         return this.#starting;
     }
@@ -515,7 +581,7 @@ export class Game {
         }).catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`))
             .finally(() => {
                 this.#isExiting = false;
-                this.#server.changed(this);
+                this.#changed();
             });
         this.#meta.state = 'running';
         this.#meta.pid = engine.pid;
@@ -600,10 +666,14 @@ export class Game {
             this.#noteSave(this.#meta.saved?.turn ?? null);
         }
         const startsAgain = !isSaved && !isCrash && this.#isUnbegun
-            && (this.#stopReason === 'nobody' || this.#stopReason === 'server');
+            && ['nobody', 'idle', 'server'].includes(this.#stopReason);
         this.#meta.state = isSaved ? 'saved' : startsAgain ? 'gathering' : 'ended';
         delete this.#meta.pid;
         await this.#store();
+        if (this.#stopReason === 'idle' && !isCrash && this.state !== 'ended') {
+            this.#dismiss();
+            return;
+        }
         if (startsAgain) {
             this.#sendLobby();
             await this.#startIfReady();     // someone may have come back
@@ -628,6 +698,9 @@ export class Game {
             }
         }
         this.#sendLobby();
+        // then close() ends the connections, and the pages try again
+        if (this.#isClosing && isSaved)
+            return;
         const state = isCrash ? 'crashed' : this.state;
         await Promise.all(this.#connections.map(async (connection, place) => {
             if (!this.#meta.places[place].fate) { // others know already
@@ -651,6 +724,7 @@ export class Game {
     // the server stops
     async close() {
         this.#isClosing = true;
+        this.#idle.stop();
         this.#graceTimers.forEach(clearTimeout);
         clearTimeout(this.#actionTimer);
         await this.#starting;

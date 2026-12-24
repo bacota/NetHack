@@ -461,6 +461,114 @@ describe('players who aren\'t there', LIMITS, () => {
     });
 });
 
+describe('no moves', LIMITS, () => {
+    const QUICK = { idleMs: 1500, idleWarningMs: 900 };
+    const idle = (client) => client.latest.idle;
+    const isDismissed = async (client) => {
+        const ended = await client.message('ended');
+        const { reason } = await client.closed;
+        return `${ended.state} ${ended.reason} ${ended.idleMs} ${reason}`;
+    };
+
+    test('a warning, and then the game is saved and everybody sent away', async () => {
+        const server = await serve(QUICK);
+        const { game, seats, clients } = await begin({ server });
+        // playing goes on for longer than that
+        for (const from = Date.now(); Date.now() - from < 2000;)
+            await command({ clients, place: 0, keys: 's' });
+        for (const client of clients) {
+            const { endsInMs, quietMs } = await client.message('idle');
+            assert.ok(endsInMs > 700 && endsInMs <= 900, `${endsInMs}`);
+            assert.equal(quietMs, 600);
+        }
+        assert.deepEqual(await Promise.all(clients.map(isDismissed)), Array(2).fill('saved idle 1500 idle'));
+        assert.equal((await meta({ server, game })).state, 'saved');
+        const back = await joinAll({ server, seats });
+        await settle(back);
+        await closeAll(back);
+        assert.deepEqual(server.log, []);
+    });
+
+    test('a key, or saying so, puts it off, but not a ping', async () => {
+        const server = await serve(QUICK);
+        const { clients } = await begin({ server });
+        await clients[0].message('idle');
+        for (const act of [
+            () => clients[whose(clients[0])].type('s'),
+            // not only the one whose turn it is
+            () => clients[1 - whose(clients[0])].send({ type: 'stay' }),
+        ]) {
+            const from = Date.now();
+            act();
+            for (const client of clients)
+                await client.until(() => idle(client)?.endsInMs === null, 'all clear');
+            await clients[0].message('idle');           // that
+            await clients[0].message('idle');           // and the next warning
+            assert.ok(Date.now() - from >= 590);
+        }
+        const pings = setInterval(() => clients[0].send({ type: 'ping' }), 50);
+        assert.equal(await isDismissed(clients[0]), 'saved idle 1500 idle');
+        clearInterval(pings);
+        await stop(server);
+    });
+
+    test('somebody who comes back is told, but that is no move', async () => {
+        const server = await serve(QUICK);
+        const { seats, clients } = await begin({ server });
+        await clients[0].message('idle');
+        const again = await join({ server, seat: seats[0] });
+        const { endsInMs } = await again.message('idle');
+        assert.ok(endsInMs > 0 && endsInMs <= 900, `${endsInMs}`);
+        assert.equal(await isDismissed(again), 'saved idle 1500 idle');
+        await stop(server);
+    });
+
+    test('a waiting room is closed too', async () => {
+        const server = await serve(QUICK);
+        const { game, seats } = await create({ server, places: 2 });
+        const alice = await join({ server, seat: seats[0], isNew: true });
+        alice.send({ type: 'hero', options: OPTIONS, ...HEROES[0] });
+        await alice.message('idle');
+        // somebody who comes puts it off
+        const bob = await join({ server, seat: seats[1], isNew: true });
+        await alice.until(() => idle(alice).endsInMs === null, 'all clear');
+        assert.deepEqual(await Promise.all([alice, bob].map(isDismissed)),
+                         Array(2).fill('gathering idle 1500 idle'));
+        assert.equal((await meta({ server, game })).state, 'gathering');
+        const back = await join({ server, seat: seats[0] });
+        await lobbyIs(back, (m) => m.places[0].hero.name === 'Alice', 'the hero');
+        await back.close();
+        await stop(server);
+        assert.deepEqual(server.log, []);
+    });
+
+    test('the waiting room of a saved game, in which not all want to go on', async () => {
+        const server = await serve(QUICK);
+        const { game, seats, clients } = await begin({ server, places: 3, restart: 'anyone' });
+        await saveTogether({ clients });
+        const [alice, bob] = await joinAll({ server, seats: seats.slice(0, 2) });
+        bob.send({ type: 'vote', on: 'start', yes: true });
+        // Bob alone doesn't start it when Alice is sent away
+        assert.deepEqual(await Promise.all([alice, bob].map(isDismissed)),
+                         Array(2).fill('gathering idle 1500 idle'));
+        await stop(server);
+        assert.equal((await meta({ server, game })).state, 'saved');
+    });
+
+    test('before the first turn the heroes are kept', async () => {
+        const server = await serve(QUICK);
+        const { game, seats } = await create({ server, places: 1 });
+        const alice = await join({ server, seat: seats[0], isNew: true });
+        alice.send({ type: 'hero', options: '!tutorial', ...HEROES[0] });
+        await alice.screen(/Book of Odin/);
+        assert.equal(await isDismissed(alice), 'gathering idle 1500 idle');
+        await stop(server);
+        const { state, places } = await meta({ server, game });
+        assert.deepEqual([state, places[0].hero.name], ['gathering', 'Alice']);
+        assert.deepEqual(server.log, []);
+    });
+});
+
 describe('crashes', LIMITS, () => {
     const isSavedOnce = async (at) => {
         for (let i = 0; i < 100 && !(await meta(at)).saved; i++)

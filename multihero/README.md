@@ -59,6 +59,9 @@ from there. The old saved game is replaced only when the new one is complete.
   game. What is out of date by the time it could be sent is left out: they get
   the present screen instead.
 - **When nobody is left**, the game is saved and stops.
+- **When nobody makes a move for 15 minutes**, the game is saved and stops too.
+  Everybody is warned 5 minutes before. A waiting room is closed likewise.
+  `--idle-minutes N` changes the time; 0 means never.
 - **Before the first turn, and in the tutorial**, there is nothing to save yet.
   If the game stops then, it starts again with the same heroes when all players
   are back.

@@ -49,6 +49,7 @@ const MAX_REQUEST_BYTES = 4096;
 const MESSAGES_PER_SECOND = 100;
 const JOIN_MS = 30_000;
 const PING_MS = 30_000;
+const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 3600 * 1000;
 const BUILDS = '.engines';      // in the directory of the games
 
@@ -94,6 +95,8 @@ function sendJson({ res, status, body }) {
 //   gamesDir   where the games are kept
 //   origins    origins of pages that may connect, besides the server's own
 //   graceMs    how long a game waits for a player who has gone
+//   idleMs     how long a game goes on without a move; 0 for ever
+//   idleWarningMs  how long before the end the players are told
 //   pingMs     how often to check that a client is still there
 //   minActionSeconds  the shortest time limit for an action
 //   canDebug   allow games in wizard mode, for tests
@@ -101,7 +104,7 @@ function sendJson({ res, status, body }) {
 //   log        a function that takes a line
 export async function startServer({
     port = 8080, host = '127.0.0.1', engineDir, gamesDir, origins = [],
-    graceMs = 120_000, pingMs = PING_MS, minActionSeconds = 10, canDebug = false, engineEnv = {},
+    graceMs = 120_000, idleMs = 15 * MINUTE_MS, idleWarningMs = 5 * MINUTE_MS, pingMs = PING_MS, minActionSeconds = 10, canDebug = false, engineEnv = {},
     log = console.error,
 }) {
     const buildsDir = path.join(gamesDir, BUILDS);
@@ -111,7 +114,7 @@ export async function startServer({
     // what every game needs
     const context = {
         rules: await loadRoles(storedDir), engineDir: storedDir, engineId, buildsDir, store,
-        engineEnv, graceMs, log, changed: (game) => games.changed(game),
+        engineEnv, graceMs, idleMs, idleWarningMs, log, changed: (game) => games.changed(game),
     };
     const games = new Games({ gamesDir, server: context });
     if (context.rules.maxHeroes !== MAX_PLAYERS)
@@ -212,6 +215,7 @@ export async function startServer({
             const place = game?.placeOf(connection) ?? -1;
             if (game && place < 0)
                 return;         // another connection has replaced this one
+            game?.move();
             if (message.type === 'hero' && game) {
                 await game.chooseHero({ place, choice: message });
             } else if (message.type === 'start' && game) {
@@ -220,6 +224,8 @@ export async function startServer({
                 await game.vote({ place, on: message.on, yes: message.yes });
             } else if (message.type === 'chat' && game) {
                 game.chat({ place, text: message.text });
+            } else if (message.type === 'stay' && game) {
+                // the player is waiting for somebody else
             } else {
                 throw new PlayerError('The server doesn\'t understand that message.');
             }
@@ -237,10 +243,12 @@ export async function startServer({
 
         async function handle(message, isBinary) {
             try {
-                if (isBinary)
+                if (isBinary) {
+                    game?.move();
                     game?.binary({ place: game.placeOf(connection), data: message });
-                else
+                } else {
                     await text(message);
+                }
             } catch (err) {
                 if (!(err instanceof PlayerError))
                     log(err.stack);
@@ -297,18 +305,20 @@ async function main() {
             port: { type: 'string', default: '8080' },
             host: { type: 'string', default: '127.0.0.1' },
             origin: { type: 'string', multiple: true, default: [] },
+            'idle-minutes': { type: 'string', default: '15' },
             debug: { type: 'boolean', default: false },
         },
     });
     if (!values.engine) {
         console.error('usage: node server/host.mjs --engine PLAYGROUND'
-            + ' [--games DIR] [--port 8080] [--host 127.0.0.1] [--origin URL]... [--debug]');
+            + ' [--games DIR] [--port 8080] [--host 127.0.0.1] [--origin URL]...'
+            + ' [--idle-minutes 15] [--debug]');
         process.exit(2);
     }
     const server = await startServer({
         engineDir: path.resolve(values.engine), gamesDir: path.resolve(values.games),
         port: Number(values.port), host: values.host, origins: values.origin,
-        canDebug: values.debug,
+        idleMs: Number(values['idle-minutes']) * MINUTE_MS, canDebug: values.debug,
     });
     console.log(`NetHack for several players: ${server.url}/`);
     let isStopping = false;

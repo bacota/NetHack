@@ -14,12 +14,21 @@ html, body {
     font-family: system-ui, sans-serif;
 }
 
+/* notices above, and below them the page or the terminal */
+body {
+    display: flex;
+    flex-direction: column;
+}
+
 [hidden] {
     display: none !important;
 }
 
 .page {
-    max-width: 40rem;
+    flex: none;
+    width: 100%;
+    box-sizing: border-box;
+    max-width: 42rem;
     margin: 0 auto;
     padding: 2rem 1rem;
 }
@@ -81,6 +90,7 @@ kbd, code {
 }
 
 #problem, .notice {
+    flex: none;
     text-align: center;
     margin: 0;
     padding: 0.4rem;
@@ -102,7 +112,8 @@ a {
 #game {
     display: flex;
     flex-direction: column;
-    height: 100%;
+    flex: 1;
+    min-height: 0;
 }
 
 #status {

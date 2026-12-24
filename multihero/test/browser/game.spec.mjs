@@ -11,12 +11,13 @@ import { createGame } from '../lib/client.mjs';
 
 let server;
 let gamesDir;
+let engineDir;
 
 test.beforeAll(async () => {
-    const engine = await buildEngine({ name: 'current' });
+    engineDir = path.join(await buildEngine({ name: 'current' }), 'playground');
     gamesDir = await mkdtemp(path.join(os.tmpdir(), 'nhbrowser-'));
     server = await startServer({
-        port: 0, engineDir: path.join(engine, 'playground'), gamesDir,
+        port: 0, engineDir, gamesDir,
         engineEnv: { NH_TESTSEED: '3' },
     });
 });
@@ -37,6 +38,12 @@ function watch(page) {
 const screen = async (page) =>
     (await page.evaluate(() => globalThis.multihero.screenText())).join('\n');
 const shows = (page, pattern) => expect.poll(() => screen(page)).toMatch(pattern);
+
+// the terminal fits below the notices
+const hasWholeTerminal = (page) => page.evaluate(() => {
+    const { bottom } = document.querySelector('.xterm-screen').getBoundingClientRect();
+    return bottom <= innerHeight && bottom > innerHeight / 2;
+});
 
 // past the --More-- prompts to the map
 async function skipMore(page) {
@@ -169,6 +176,46 @@ test('a page whose connection has died without a word connects again', async ({ 
     expect(problems).toEqual([]);
 });
 
+test('nobody makes a move', async ({ page }) => {
+    const problems = watch(page);
+    const quick = await startServer({
+        port: 0, engineDir, gamesDir: `${gamesDir}-idle`, engineEnv: { NH_TESTSEED: '3' },
+        idleMs: 4000, idleWarningMs: 2500,
+    });
+    let connections = 0;
+    page.on('websocket', () => connections++);
+    await page.goto(quick.url);
+    await submit({ page, action: CREATE, game: 'quiet', players: 1 });
+    // in the waiting room
+    await expect(page.getByText(/This waiting room will be closed at \d/)).toBeVisible();
+    await page.getByRole('button', { name: 'Keep playing' }).click();
+    await expect(page.getByText(/This waiting room/)).toBeHidden();
+    await page.getByLabel('Name', { exact: true }).fill('Eve');
+    await page.getByLabel('NetHack options').fill('!legacy,!tutorial,!tips,!autopickup,pettype:none,time');
+    await page.getByRole('button', { name: 'Play' }).click();
+    await skipMore(page);
+    await expect(page.getByText(/The game will be saved and stopped at \d.* the hero Eve/)).toBeVisible();
+    await expect(page).toHaveTitle(/Still there/);
+    await expect.poll(() => hasWholeTerminal(page)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath('idle.png') });
+    await page.keyboard.press('s');
+    await expect(page).toHaveTitle('NetHack');
+    await expect(page.getByText(/The game was saved because nobody made a move/)).toBeVisible();
+    // and it stays that way
+    await page.waitForTimeout(3000);
+    expect(connections).toBe(1);
+    await page.getByRole('button', { name: 'Rejoin' }).click();
+    await expect.poll(() => connections).toBe(2);
+    await expect(page.locator('#status')).toHaveText('Your turn');
+    await expect(page.getByRole('button', { name: 'Rejoin' })).toBeHidden();
+    await quick.close();
+    // a server that has stopped may come back
+    await expect(page.getByText(/connection to the server is lost/)).toBeVisible();
+    expect(problems.filter((text) => !/ERR_CONNECTION_REFUSED/.test(text))).toEqual([]);
+    await page.close();
+    await rm(`${gamesDir}-idle`, { recursive: true, force: true });
+});
+
 test('two players in one game', async ({ browser }) => {
     const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
     // contexts share nothing, like the browsers of two people
@@ -256,10 +303,7 @@ test('save with two players, and one goes on alone', async ({ browser }) => {
     await expect(alice.getByText('You suggest')).toBeVisible();
     await expect(alice.getByRole('button', { name: 'Save and stop' })).toBeHidden();
     // there is still room for the whole terminal
-    await expect.poll(() => bob.evaluate(() => {
-        const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;
-        return bottom('.xterm-screen') <= innerHeight && bottom('.xterm-screen') > innerHeight / 2;
-    })).toBe(true);
+    await expect.poll(() => hasWholeTerminal(bob)).toBe(true);
     await bob.screenshot({ path: test.info().outputPath('vote.png') });
     await bob.getByRole('button', { name: 'Play on' }).click();
     await expect(alice.getByText('You suggest')).toBeHidden();
