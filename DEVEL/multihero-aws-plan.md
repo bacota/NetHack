@@ -176,9 +176,12 @@ slot. Nothing in the table has to change.
 
 | Key | Content |
 |---|---|
-| `games/<id>/<turn>-<random>` | a saved game; 70 KB at the start (measured), more with every level visited |
-| `engines/<build id>/<file>` | an engine build, about 6 MB once stripped; `complete` is its last object |
+| `<name>/<id>/<turn>-<random>` | a saved game; 70 KB at the start (measured), more with every level visited |
+| `.engines/<build id>/<file>` | an engine build, about 6 MB once stripped; `complete` is its last object |
 
+- **The game's name**, in lower case, comes first, so that a person finds the saves of a game without its
+  record. The id after it tells the game from earlier ones with the same name. No game's name has a dot,
+  so none can be in the way of `.engines`.
 - **Upload** after every save that the engine reports (every 100 turns, soon after a change of level,
   and when it stops), one at a time per game; if several are waiting, only the last. Failures are
   repeated with growing pauses, and the players are told if there has been no upload for 5 minutes.

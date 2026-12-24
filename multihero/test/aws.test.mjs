@@ -97,7 +97,7 @@ async function newWorld(t) {
         // as the Lambda does it
         create: (game, players = 1) => play({ registry, body: { action: 'create', game, players } }),
         record: (key) => registry.find(key),
-        saves: () => [...s3.objects.keys()].filter((key) => key.startsWith('games/')),
+        saves: () => [...s3.objects.keys()].filter((key) => !key.startsWith('.engines/')),
     };
     return world;
 }
@@ -141,6 +141,20 @@ describe('games on AWS', LIMITS, () => {
         await second.stop();
         assert.deepEqual([first.log, second.log], [[], []]);
         assert.deepEqual(world.events, [`${first.id} published`, `${second.id} published`]);
+    });
+
+    test('a save is found by the name of its game', async (t) => {
+        const world = await newWorld(t);
+        const first = await world.start();
+        await playUntil(await begin({ world, container: first, game: 'Friday  Night' }), 3);
+        await first.stop();
+        const { id, saved } = await world.record('friday night');
+        assert.match(saved.object, new RegExp(`^friday night/${id}/\\d+-[0-9a-f]{8}$`));
+        assert.deepEqual(world.saves(), [saved.object]);
+        const second = await world.start();
+        const [back] = await rejoin(second, { game: 'FRIDAY NIGHT' });
+        assert.ok(turn(back) >= 3);
+        await second.stop();
     });
 
     test('a container that is destroyed: the game goes on from the last upload', async (t) => {
@@ -308,10 +322,10 @@ describe('games on AWS', LIMITS, () => {
         await playUntil([back], 6);
         await second.stop();
         assert.equal((await world.record('game')).engine, engine);
-        assert.equal(new Set([...world.s3.objects.keys()].filter((key) => key.startsWith('engines/'))
+        assert.equal(new Set([...world.s3.objects.keys()].filter((key) => key.startsWith('.engines/'))
             .map((key) => key.split('/')[1])).size, 2);
         // one that has been damaged isn't run
-        world.s3.objects.set(`engines/${engine}/nethack`, Buffer.from('something else'));
+        world.s3.objects.set(`.engines/${engine}/nethack`, Buffer.from('something else'));
         const third = await world.start({ engineDir: newer });
         const client = await Client.open(third.url);
         client.send({ type: 'join', game: 'game', hero: 'Alice', client: 'terminal' });

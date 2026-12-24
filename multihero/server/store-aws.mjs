@@ -7,11 +7,14 @@
 // dies, and not the whole container, it goes on from there.
 //
 // S3:
-//   games/ID/TURN-RANDOM   a saved game.  It is uploaded under a new name,
-//                          and then the record is made to point to it.  A
-//                          server that has lost the game can't do that, and
-//                          nobody will read what it has uploaded.
-//   engines/BUILD/FILE
+//   NAME/ID/TURN-RANDOM    a saved game.  NAME is the game's, in lower case,
+//                          for people who look for it; ID tells it from
+//                          earlier games with that name.  It is uploaded
+//                          under a new name, and then the record is made to
+//                          point to it.  A server that has lost the game
+//                          can't do that, and nobody will read what it has
+//                          uploaded.
+//   .engines/BUILD/FILE    no game's name has a dot
 
 import { randomBytes } from 'node:crypto';
 import { linkSync } from 'node:fs';
@@ -27,6 +30,8 @@ import { gameIds, readRecord, writeRecord } from './store-local.mjs';
 const SAVE_FILE = path.join('save', 'game');
 const MAX_PAUSE_MS = 30_000;
 const LAST_FILE = 'complete';   // the last one of a build
+
+const engineObject = ({ id, name }) => `.engines/${id}/${name}`;
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const exists = (file) => fs.stat(file).then(() => true, () => false);
@@ -202,11 +207,11 @@ export class AwsStore {
         let failingSince = null;
         let pause = this.#firstPauseMs;
         let isTrouble = false;
-        const { id } = game.record;
+        const { id, key } = game.record;
         while (game.next && !game.isLost) {
             const { next } = game;
             game.next = null;
-            const object = `games/${id}/${next.saved.turn ?? 0}-${randomBytes(4).toString('hex')}`;
+            const object = `${key}/${id}/${next.saved.turn ?? 0}-${randomBytes(4).toString('hex')}`;
             try {
                 await this.#s3.send(new PutObjectCommand({
                     Bucket: this.#bucket, Key: object, Body: await fs.readFile(next.link),
@@ -270,7 +275,7 @@ export class AwsStore {
             return;
         const unfinished = await fs.mkdtemp(`${dir}.`);
         await Promise.all(FILES.map(async (name) =>
-            fs.writeFile(path.join(unfinished, name), await this.#read(`engines/${id}/${name}`))));
+            fs.writeFile(path.join(unfinished, name), await this.#read(engineObject({ id, name })))));
         await fs.chmod(path.join(unfinished, 'nethack'), 0o755);
         if (await buildId(unfinished) !== id)
             throw new Error(`the engine build ${id} is damaged`);
@@ -282,7 +287,7 @@ export class AwsStore {
     }
 
     async keepBuild({ id, dir }) {
-        const key = (name) => `engines/${id}/${name}`;
+        const key = (name) => engineObject({ id, name });
         try {
             await this.#s3.send(new HeadObjectCommand({ Bucket: this.#bucket, Key: key(LAST_FILE) }));
             return;

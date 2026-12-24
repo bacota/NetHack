@@ -51,7 +51,7 @@ If only the page or the Lambda has changed, the container is replaced all the sa
 the name of the commit.
 
 **A saved game needs the engine that saved it.** The server keeps every engine in the bucket for saved games
-(`engines/`) and uses the right one for each game. Don't delete them.
+(`.engines/`) and uses the right one for each game. Don't delete them.
 
 ## Looking after it
 
@@ -82,15 +82,16 @@ when its record has no `owner`. The name is in lower case.
         --condition-expression 'attribute_not_exists(#o)' \
         --expression-attribute-names '{"#o":"owner"}'
 
-**Bring back an older save.** The bucket keeps every save for 30 days after it was replaced. `id` is in the
-record of the game, and the number in the object's name is the turn.
+**Bring back an older save.** The bucket keeps every save for 30 days after it was replaced. A save is
+called `NAME/ID/TURN-XXXX`: the name of the game in lower case, its `id` (in its record), and the turn. If
+there is more than one `ID`, the others are earlier games with that name.
 
 1. Make sure that the game isn't running (no `owner`).
-2. `aws s3api list-object-versions --bucket $bucket --prefix games/ID/`
+2. `aws s3api list-object-versions --bucket $bucket --prefix "friday night/"`
 3. Copy the version you want back to its own name:
 
-        aws s3api copy-object --bucket $bucket --key games/ID/TURN-XXXX \
-            --copy-source "$bucket/games/ID/TURN-XXXX?versionId=VERSION"
+        aws s3api copy-object --bucket $bucket --key "friday night/ID/TURN-XXXX" \
+            --copy-source "$bucket/friday night/ID/TURN-XXXX?versionId=VERSION"
 
 4. In the record, set `saved.object` to that name, and `saved.turn` to the turn. `saved.fates` says which
    heroes were dead at that moment (`null` for the living); correct it and `places` if somebody has died
