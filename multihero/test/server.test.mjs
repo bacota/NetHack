@@ -12,9 +12,8 @@ import serialize from '@xterm/addon-serialize';
 import { startServer } from '../server/host.mjs';
 import { Screen } from '../server/clients/terminal.mjs';
 import { buildEngine } from './lib/build.mjs';
-import { Client } from './lib/client.mjs';
+import { Client, createGame as create, request } from './lib/client.mjs';
 
-const PASSWORD = 'xyzzy';
 const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
 const VALKYRIE = { role: 'Valkyrie', race: 'human', gender: 'female', align: 'neutral' };
 
@@ -29,7 +28,7 @@ const ENGINE_ENV = { NH_TESTSEED: '3' };
 
 async function start(more = {}) {
     const started = await startServer({
-        port: 0, engineDir, gamesDir, password: PASSWORD, canDebug: true,
+        port: 0, engineDir, gamesDir, canDebug: true,
         engineEnv: ENGINE_ENV, log: (line) => log.push(line), ...more,
     });
     servers.add(started);
@@ -46,35 +45,42 @@ async function spawnServer(dir) {
     const child = spawn(process.execPath, [
         new URL('../server/host.mjs', import.meta.url).pathname,
         '--engine', engineDir, '--games', dir, '--port', '0',
-    ], { env: { ...process.env, MULTIHERO_PASSWORD: PASSWORD }, stdio: ['ignore', 'pipe', 'inherit'] });
+    ], { stdio: ['ignore', 'pipe', 'inherit'] });
     const url = await new Promise((resolve) => {
         child.stdout.on('data', (data) => resolve(/http:\S+?(?=\/\s)/.exec(data)[0]));
     });
     return { child, url };
 }
 
-async function createGame({ on = server, ...more } = {}) {
-    const client = await Client.open(on.url);
-    client.send({ type: 'create', password: PASSWORD, ...more });
-    const { game, tokens } = await client.message('created');
-    await client.close();
-    return { game, token: tokens[0] };
+// the id of a game, which is the name of its directory
+async function idOf(name, dir = gamesDir) {
+    for (const id of await fs.readdir(dir))
+        // another test may just be making one
+        if (!id.startsWith('.') && (await recordOf(dir, id).catch(() => ({}))).name === name)
+            return id;
+    return null;
 }
 
-async function join(token, on = server) {
+async function createGame({ on = server, dir = gamesDir, ...more } = {}) {
+    const name = await create({ url: on.url, ...more });
+    return { name, game: await idOf(name, dir) };
+}
+
+// who: { game, hero }, without a hero to join a new game
+async function join(who, on = server) {
     const client = await Client.open(on.url);
-    client.send({ type: 'join', token, client: 'terminal' });
+    client.send({ type: 'join', ...who, client: 'terminal' });
     await client.message('hello');
     return client;
 }
 
 // a game at its first command
 async function play({ on = server, name = 'Alice', options = OPTIONS, ...more } = {}) {
-    const { game, token } = await createGame({ on, ...more });
-    const client = await join(token, on);
+    const { game, name: gameName } = await createGame({ on, ...more });
+    const client = await join({ game: gameName }, on);
     client.send({ type: 'hero', name, options, ...VALKYRIE });
     await skipMore(client);
-    return { game, token, client };
+    return { game, who: { game: gameName, hero: name }, client };
 }
 
 // past the --More-- prompts to the map
@@ -90,10 +96,10 @@ async function skipMore(client) {
 }
 
 const turn = (client) => Number(/T:(\d+)/.exec(client.text())[1]);
-const enginePid = async (game) => JSON.parse(
-    await fs.readFile(path.join(gamesDir, game, 'game.json'), 'utf8')).pid;
-const stateOf = async (dir, game) => JSON.parse(
-    await fs.readFile(path.join(dir, game, 'game.json'), 'utf8')).state;
+const recordOf = async (dir, game) => JSON.parse(
+    await fs.readFile(path.join(dir, game, 'game.json'), 'utf8'));
+const enginePid = async (game) => (await recordOf(gamesDir, game)).pid;
+const stateOf = async (dir, game) => (await recordOf(dir, game)).state;
 const saves = (game) => fs.readdir(path.join(gamesDir, game, 'save'));
 
 async function eventually(probe, what) {
@@ -130,8 +136,8 @@ describe('playing', { concurrency: true }, () => {
     });
 
     test('what is left to chance is filled in', async () => {
-        const { token } = await createGame();
-        const client = await join(token);
+        const { name } = await createGame();
+        const client = await join({ game: name });
         client.send({ type: 'hero', name: 'Bob', role: 'Samurai', options: OPTIONS });
         await skipMore(client);
         const { hero } = client.messages.findLast((m) => m.type === 'lobby').places[0];
@@ -151,12 +157,12 @@ describe('playing', { concurrency: true }, () => {
     });
 
     test('coming back in the middle of a prompt shows the same screen', async () => {
-        const { token, client } = await play({ name: 'Dave' });
+        const { who, client } = await play({ name: 'Dave' });
         client.type('d');
         await client.screen(/What do you want to drop\?/);
         const [text, cursor] = [client.text(), client.cursor()];
         await client.close();
-        const again = await join(token);
+        const again = await join(who);
         await again.screen(/What do you want to drop\?/);
         assert.equal(again.text(), text);
         assert.deepEqual(again.cursor(), cursor);
@@ -166,8 +172,8 @@ describe('playing', { concurrency: true }, () => {
     });
 
     test('a second connection replaces the first', async () => {
-        const { token, client } = await play({ name: 'Erin' });
-        const second = await join(token);
+        const { who, client } = await play({ name: 'Erin' });
+        const second = await join(who);
         assert.equal((await client.closed).reason, 'replaced');
         await second.screen(/Erin/);
         const before = turn(second);
@@ -177,7 +183,7 @@ describe('playing', { concurrency: true }, () => {
     });
 
     test('S saves, and joining again goes on', async () => {
-        const { game, token, client } = await play({ name: 'Frank' });
+        const { game, who, client } = await play({ name: 'Frank' });
         client.type('10s');
         await client.until(() => turn(client) >= 11, 'all ten turns');
         const before = turn(client);
@@ -185,7 +191,7 @@ describe('playing', { concurrency: true }, () => {
         assert.equal((await client.message('ended')).state, 'saved');
         assert.equal((await saves(game)).length, 1);
         await client.close();
-        const again = await join(token);
+        const again = await join(who);
         await skipMore(again);
         assert.equal(turn(again), before);
         assert.match(again.text(), /Frank/);
@@ -193,17 +199,22 @@ describe('playing', { concurrency: true }, () => {
     });
 
     test('quitting ends the game', async () => {
-        const { token, client } = await play({ name: 'Grace' });
+        const { who, client } = await play({ name: 'Grace' });
         client.type('#quit\n');
         await client.screen(/Really quit/);
         client.type('y');
         const keys = setInterval(() => client.type('q'), 50);
         assert.equal((await client.message('ended')).state, 'ended');
         clearInterval(keys);
-        await client.close();
-        const again = await join(token);
-        assert.equal((await again.message('ended')).state, 'ended');
+        const again = await Client.open(server.url);
+        assert.match(await again.refused({ type: 'join', ...who, client: 'terminal' }), /There is no game/);
         await again.close();
+        // even while somebody still reads how it went
+        await create({ url: server.url, game: who.game });
+        const next = await join({ game: who.game });
+        assert.equal(next.latest.hello.state, 'gathering');
+        await next.close();
+        await client.close();
     });
 
     test('nothing reaches other programs or files', async () => {
@@ -222,33 +233,82 @@ describe('playing', { concurrency: true }, () => {
 });
 
 describe('refusals', { concurrency: true }, () => {
+    const ask = async (body) => {
+        const answer = await request(server.url, body);
+        return `${answer.status} ${answer.body.error ?? answer.body.server}`;
+    };
+
     test('creating a game', async () => {
-        const client = await Client.open(server.url);
-        assert.match(await client.refused({ type: 'create' }), /password is wrong/);
-        assert.match(await client.refused({ type: 'create', password: 'plugh' }), /password is wrong/);
-        for (const places of [0, 7, 1.5, '1', null])
-            assert.match(await client.refused({ type: 'create', password: PASSWORD, places }), /places/);
-        await client.close();
-        const closed = await start({ password: undefined, gamesDir: `${gamesDir}-none` });
-        const other = await Client.open(closed.url);
-        assert.match(await other.refused({ type: 'create', password: '' }), /Nobody can create/);
-        await other.close();
-        await stop(closed);
-        await fs.rm(`${gamesDir}-none`, { recursive: true });
+        const game = { action: 'create', game: 'Creating', players: 1 };
+        for (const body of [null, 7, [], {}, { ...game, action: 'toString' }, { ...game, settings: 7 },
+                            { ...game, requestId: 'a b' }])
+            assert.match(await ask(body), /^400 .*doesn't understand/);
+        for (const name of [undefined, '', ' ', 'a/b', 'é', 'a\nb', 'x'.repeat(31), ['a'], '__proto__!'])
+            assert.match(await ask({ ...game, game: name }), /^400 The name of a game/);
+        for (const players of [undefined, 0, 7, 1.5, '1', null])
+            assert.match(await ask({ ...game, players }), /^400 .*1 to 6 players/);
+        const noDebug = await start({ canDebug: false, gamesDir: `${gamesDir}-none` });
+        assert.match((await request(noDebug.url, { ...game, isDebug: true })).body.error, /wizard/);
+        await stop(noDebug);
+        assert.equal(await ask(game), '200 ready');
+        for (const name of ['Creating', ' creating ', 'CREATING'])
+            assert.equal(await ask({ ...game, game: name }), '409 There is already a game called "Creating".');
     });
 
-    test('joining', async () => {
-        const client = await Client.open(server.url);
-        for (const token of [undefined, '', 'x', '0'.repeat(32), ['a']])
-            assert.match(await client.refused({ type: 'join', token, client: 'terminal' }), /no game/);
-        const { token } = await createGame();
-        assert.match(await client.refused({ type: 'join', token, client: 'tiles' }), /kind of client/);
-        await client.close();
+    test('two players who want the same name at once', async () => {
+        const answers = await Promise.all(Array.from({ length: 20 }, () =>
+            ask({ action: 'create', game: 'Same  name', players: 1 })));
+        assert.equal(answers.filter((answer) => answer === '200 ready').length, 1, String(answers));
+        // but the same request may come twice, if the answer was lost
+        const request = { action: 'create', game: 'Repeated', players: 1, requestId: 'a-1' };
+        assert.deepEqual([await ask(request), await ask(request)], ['200 ready', '200 ready']);
+        assert.match(await ask({ ...request, requestId: 'a-2' }), /^409/);
+    });
+
+    test('joining and coming back', async () => {
+        const { who, client } = await play({ name: 'Judith' });
+        const other = await Client.open(server.url);
+        // the page is told before it connects, and the server decides again
+        for (const [body, expected] of [
+            [{ action: 'join', game: 'nothing' }, /^404 There is no game called "nothing"/],
+            [{ action: 'join', game: who.game }, /^409 That game has started/],
+            [{ action: 'rejoin', game: 'nothing', hero: 'Judith' }, /^404 There is no game/],
+            [{ action: 'rejoin', game: who.game }, /^400 .*name of your hero/],
+            [{ action: 'rejoin', game: who.game, hero: 'a b' }, /^400 The name of a hero/],
+            [{ action: 'rejoin', game: who.game, hero: 'Holofernes' }, /^404 .*no hero called Holofernes/],
+        ]) {
+            assert.match(await ask(body), expected);
+            const { action, ...names } = body;
+            if (action === 'join' || names.hero)
+                assert.match(`${/^\d+ /.exec(await ask(body))[0]}${await other.refused({
+                    type: 'join', ...names, client: 'terminal' })}`, expected);
+        }
+        for (const names of [{}, { game: 7 }, { game: who.game, hero: null }])
+            assert.match(await other.refused({ type: 'join', ...names, client: 'terminal' }), /The name of a/);
+        assert.match(await other.refused({ type: 'join', ...who, client: 'tiles' }), /kind of client/);
+        const loud = { game: who.game.toUpperCase(), hero: 'JUDITH' };
+        assert.equal(await ask({ action: 'rejoin', ...loud }), '200 ready');
+        const again = await join(loud);
+        assert.equal(again.latest.hello.game, who.game);
+        assert.equal((await client.closed).reason, 'replaced');
+        await other.close();
+        await again.close();
+    });
+
+    test('requests that aren\'t from the page', async () => {
+        const send = (more) => fetch(`${server.url}/api/play`, { method: 'POST', ...more });
+        const body = JSON.stringify({ action: 'create', game: 'Foreign', players: 1 });
+        // what a form on another site can send
+        assert.equal((await send({ body, headers: { 'content-type': 'text/plain' } })).status, 400);
+        const headers = { 'content-type': 'application/json' };
+        assert.equal((await send({ body: '{', headers })).status, 400);
+        assert.equal((await send({ body: `${body}${' '.repeat(5000)}`, headers })).status, 413);
+        assert.equal((await fetch(`${server.url}/api/play`)).status, 404);
+        assert.equal(await idOf('Foreign'), null);
     });
 
     test('choosing a hero', async () => {
-        const { token } = await createGame();
-        const client = await join(token);
+        const client = await join({ game: (await createGame()).name });
         const choose = (hero) => client.refused({ type: 'hero', name: 'Ivan', ...hero });
         for (const name of ['', 'a b', 'x-Wiz', 'é', 'a'.repeat(32), 7, 'a\nhero 4'])
             assert.match(await choose({ name }), /A name has/);
@@ -274,10 +334,10 @@ describe('refusals', { concurrency: true }, () => {
 
     test('a ping is answered at once, even while something else is being done', async () => {
         const client = await Client.open(server.url);
-        client.send({ type: 'create', password: 'plugh' });     // which takes a second
+        client.send({ type: 'join', game: (await createGame()).name, client: 'terminal' });
         client.send({ type: 'ping' });
-        await client.until(() => client.messages.length === 2, 'both answers');
-        assert.deepEqual(client.messages.map(({ type }) => type), ['pong', 'error']);
+        await client.until(() => client.latest.hello, 'both answers');
+        assert.equal(client.messages[0].type, 'pong');
         await client.close();
     });
 
@@ -299,12 +359,12 @@ describe('interruptions', { concurrency: true }, () => {
     test('a game that nobody watches is saved, and goes on later', async () => {
         const dir = `${gamesDir}-grace`;
         const quick = await start({ graceMs: 100, gamesDir: dir });
-        const { game, token, client } = await play({ on: quick, name: 'Kim' });
+        const { game, who, client } = await play({ on: quick, dir, name: 'Kim' });
         client.type('d');       // even in the middle of a prompt
         await client.screen(/What do you want to drop/);
         await client.close();
         await eventually(async () => (await fs.readdir(path.join(dir, game, 'save'))).length, 'a save');
-        const again = await join(token, quick);
+        const again = await join(who, quick);
         await skipMore(again);
         assert.match(again.text(), /Kim/);
         await again.close();
@@ -323,11 +383,11 @@ describe('interruptions', { concurrency: true }, () => {
     test('stopping the server saves the games', async () => {
         const dir = `${gamesDir}-stop`;
         const first = await start({ gamesDir: dir });
-        const { token, client } = await play({ on: first, name: 'Mallory' });
+        const { who, client } = await play({ on: first, dir, name: 'Mallory' });
         const text = client.text();
         await stop(first);
         const second = await start({ gamesDir: dir });
-        const again = await join(token, second);
+        const again = await join(who, second);
         await skipMore(again);
         assert.equal(again.text().split('\n').slice(1).join('\n'), text.split('\n').slice(1).join('\n'));
         await again.close();
@@ -351,18 +411,19 @@ describe('interruptions', { concurrency: true }, () => {
                 await client.screen(pattern);
             };
             const first = await start({ gamesDir: dir, graceMs: 100 });
-            const { game, token } = await createGame({ on: first });
-            const client = await join(token, first);
+            const { game, name } = await createGame({ on: first, dir });
+            const who = { game: name, hero: 'Olivia' };
+            const client = await join({ game: name }, first);
             client.send({ type: 'hero', name: 'Olivia', options, ...VALKYRIE });
             await sees(client);
             await client.close();           // nobody is left
             await eventually(async () => await stateOf(dir, game) === 'gathering', 'the engine stops');
-            const again = await join(token, first);
+            const again = await join(who, first);
             await sees(again);              // without choosing a hero again
             await stop(first);
             assert.equal(await stateOf(dir, game), 'gathering');
             const second = await start({ gamesDir: dir });
-            const last = await join(token, second);
+            const last = await join(who, second);
             await sees(last);
             await skipMore(last);
             assert.match(last.text(), /Olivia/);
@@ -374,15 +435,15 @@ describe('interruptions', { concurrency: true }, () => {
     test('a server that is killed before the first turn too', async () => {
         const dir = `${gamesDir}-early`;
         const { child, url } = await spawnServer(dir);
-        const { game, token } = await createGame({ on: { url } });
-        const client = await join(token, { url });
+        const { game, name } = await createGame({ on: { url }, dir });
+        const client = await join({ game: name }, { url });
         client.send({ type: 'hero', name: 'Peggy', options: '!tutorial', ...VALKYRIE });
         await client.screen(/Book of Odin/);
         child.kill('SIGKILL');
         await client.closed;
         const second = await start({ gamesDir: dir });
         assert.equal(await stateOf(dir, game), 'gathering');
-        const again = await join(token, second);
+        const again = await join({ game: name, hero: 'Peggy' }, second);
         await again.screen(/Book of Odin/);
         await again.close();
         await stop(second);
@@ -392,11 +453,11 @@ describe('interruptions', { concurrency: true }, () => {
     test('when the server is killed, the engine saves the game', async () => {
         const dir = `${gamesDir}-kill`;
         const { child, url } = await spawnServer(dir);
-        const { token, client } = await play({ on: { url }, name: 'Niaj' });
+        const { who, client } = await play({ on: { url }, dir, name: 'Niaj' });
         child.kill('SIGKILL');
         await client.closed;
         const second = await start({ gamesDir: dir });
-        const again = await join(token, second);
+        const again = await join(who, second);
         await skipMore(again);
         assert.match(again.text(), /Niaj/);
         await again.close();

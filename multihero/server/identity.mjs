@@ -1,20 +1,10 @@
-// Who is this connection?  For now, whoever has the link of a place in a
-// game is its player.  Real accounts can replace this file; everything else
-// uses only the player ids that identify() returns.
+// Who is this connection?  For now, whoever knows the names of a game and of
+// a hero in it is that hero's player, and anybody can join a game that hasn't
+// started.  Real accounts can replace this file; everything else uses only
+// what identify() returns.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { checkNames } from '../shared/requests.mjs';
 
-const hash = (token) => createHash('sha256').update(token).digest('hex');
-
-// a new player: the token goes to the player, only the id is kept
-export function newPlayer() {
-    const token = randomBytes(16).toString('hex');
-    return { token, playerId: hash(token) };
-}
-
-// the player id for what a client sent, or null
-export function identify({ token }) {
-    if (typeof token !== 'string' || !/^[0-9a-f]{32}$/.test(token))
-        return null;
-    return hash(token);
-}
+// { name, key, hero } for a 'join' message: the game, and the hero if the
+// player comes back
+export const identify = ({ game, hero }) => checkNames({ game, hero });

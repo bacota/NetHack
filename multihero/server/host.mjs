@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// The server for games with several players: the client's files over HTTP,
-// and a WebSocket per player.  README.md says how to run it.
+// The server for games with several players: the client's files and the
+// requests of its landing page over HTTP, and a WebSocket per player.
+// README.md says how to run it.
 //
 // Text messages are JSON and the same for every kind of client; binary
 // messages are the kind's own (clients/).
 
-import { timingSafeEqual, createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -13,9 +13,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { WebSocketServer } from 'ws';
 import { removeUnusedBuilds, storeBuild } from './builds.mjs';
-import { Game, PlayerError } from './game.mjs';
+import { PlayerError, refuse } from '../shared/errors.mjs';
+import { MAX_PLAYERS, play } from '../shared/requests.mjs';
+import { Games } from './games.mjs';
 import { identify } from './identity.mjs';
 import { loadRoles } from './roles.mjs';
+import { LocalStore } from './store-local.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const xterm = path.join(root, 'node_modules', '@xterm', 'xterm');
@@ -42,15 +45,12 @@ const HEADERS = {
 };
 
 const MAX_MESSAGE_BYTES = 16 * 1024;
+const MAX_REQUEST_BYTES = 4096;
 const MESSAGES_PER_SECOND = 100;
-const WRONG_PASSWORD_MS = 1000;
 const JOIN_MS = 30_000;
 const PING_MS = 30_000;
 const DAY_MS = 24 * 3600 * 1000;
 const BUILDS = '.engines';      // in the directory of the games
-
-const isSamePassword = (a, b) => timingSafeEqual(
-    ...[a, b].map((text) => createHash('sha256').update(text).digest()));
 
 async function serveFile(req, res) {
     const entry = FILES.get(new URL(req.url, 'http://localhost').pathname);
@@ -66,10 +66,32 @@ async function serveFile(req, res) {
     }
 }
 
+// the body of a request from the landing page
+async function readRequest(req) {
+    // a page of another site can't send this without being asked first
+    if (!/^application\/json\b/.test(req.headers['content-type'] ?? ''))
+        refuse('The server doesn\'t understand that request.');
+    let text = '';
+    for await (const data of req) {
+        text += data;
+        if (text.length > MAX_REQUEST_BYTES)
+            refuse('That request is too long.', { status: 413 });
+    }
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
+}
+
+function sendJson({ res, status, body }) {
+    res.writeHead(status, { ...HEADERS, 'content-type': 'application/json' })
+        .end(JSON.stringify(body));
+}
+
 // Options:
 //   engineDir  playground of an installed engine: nethack, nhdat, sysconf...
 //   gamesDir   where the games are kept
-//   password   needed to create a game; without one nobody can
 //   origins    origins of pages that may connect, besides the server's own
 //   graceMs    how long a game waits for a player who has gone
 //   pingMs     how often to check that a client is still there
@@ -78,56 +100,49 @@ async function serveFile(req, res) {
 //   engineEnv  more environment variables for the engine, for tests
 //   log        a function that takes a line
 export async function startServer({
-    port = 8080, host = '127.0.0.1', engineDir, gamesDir, password = '', origins = [],
+    port = 8080, host = '127.0.0.1', engineDir, gamesDir, origins = [],
     graceMs = 120_000, pingMs = PING_MS, minActionSeconds = 10, canDebug = false, engineEnv = {},
     log = console.error,
 }) {
     const buildsDir = path.join(gamesDir, BUILDS);
     await fs.mkdir(buildsDir, { recursive: true });
     const { engineId, dir: storedDir } = await storeBuild({ engineDir, buildsDir });
+    const store = await LocalStore.open({ gamesDir, log });
+    // what every game needs
     const context = {
-        rules: await loadRoles(storedDir), engineDir: storedDir, engineId, engineEnv, graceMs,
-        minActionSeconds, log,
+        rules: await loadRoles(storedDir), engineDir: storedDir, engineId, buildsDir, store,
+        engineEnv, graceMs, log, changed: (game) => games.changed(game),
     };
-    const players = new Map();      // player id -> game
-    const games = new Set();
-    const add = (game) => {
-        games.add(game);
-        for (const id of game.playerIds)
-            players.set(id, game);
-    };
+    const games = new Games({ gamesDir, server: context });
+    if (context.rules.maxHeroes !== MAX_PLAYERS)
+        throw new Error(`the engine is for ${context.rules.maxHeroes} heroes, not ${MAX_PLAYERS}`);
+    const limits = { minActionSeconds, canDebug };
 
-    const names = (await fs.readdir(gamesDir)).filter((name) => name !== BUILDS);
-    let canAllBeRead = true;
-    await Promise.all(names.map(async (name) => {
-        try {
-            add(await Game.load({ dir: path.join(gamesDir, name), server: context }));
-        } catch (err) {
-            log(`game ${name} can't be loaded: ${err.message}`);
-            canAllBeRead = false;
-        }
-    }));
-    if (canAllBeRead)
-        await removeUnusedBuilds({
-            buildsDir, needed: new Set([engineId, ...[...games].map((game) => game.engineId)]),
-        });
-
-    // games that were never started
-    async function removeAbandoned() {
-        for (const game of [...games].filter((g) => g.isAbandoned)) {
-            games.delete(game);
-            for (const id of game.playerIds)
-                players.delete(id);
-            await game.remove();
-        }
-    }
-    await removeAbandoned();
+    await games.recover();
+    const needed = store.neededBuilds();
+    if (needed)
+        await removeUnusedBuilds({ buildsDir, needed: new Set([engineId, ...needed]) });
+    const cleanUp = () => store.cleanUp({ isInUse: (key) => games.isInUse(key) });
+    await cleanUp();
     const cleaner = setInterval(() => {
-        removeAbandoned().catch((err) => log(err.stack));
+        cleanUp().catch((err) => log(err.stack));
     }, DAY_MS);
 
+    // a request from the landing page; on AWS the Lambda answers it
+    async function answer(req, res) {
+        try {
+            await play({ body: await readRequest(req), registry: store, limits });
+            sendJson({ res, status: 200, body: { server: 'ready' } });
+        } catch (err) {
+            if (!(err instanceof PlayerError))
+                throw err;
+            sendJson({ res, status: err.status, body: { error: err.message } });
+        }
+    }
+
     const server = http.createServer((req, res) => {
-        serveFile(req, res).catch((err) => {
+        const isRequest = req.method === 'POST' && req.url === '/api/play';
+        (isRequest ? answer : serveFile)(req, res).catch((err) => {
             log(`${req.url}: ${err.message}`);
             if (!res.headersSent)
                 res.writeHead(500, HEADERS);
@@ -152,33 +167,8 @@ export async function startServer({
         sockets.handleUpgrade(req, socket, head, (ws) => serve(ws));
     });
 
-    async function create({ message, connection }) {
-        if (!password || typeof message.password !== 'string'
-            || !isSamePassword(message.password, password)) {
-            await new Promise((resolve) => setTimeout(resolve, WRONG_PASSWORD_MS));
-            throw new PlayerError(password ? 'That password is wrong.'
-                : 'Nobody can create games here: the server has no password for it.');
-        }
-        const most = context.rules.maxHeroes;
-        const { places = 1, isDebug = false, restart, actionSeconds } = message;
-        if (!Number.isInteger(places) || places < 1 || places > most)
-            throw new PlayerError(`A game has 1 to ${most} places.`);
-        if (isDebug && !canDebug)
-            throw new PlayerError('This server has no games in wizard mode.');
-        const { game, tokens } = await Game.create({
-            gamesDir, server: context, places, isDebug: Boolean(isDebug),
-            settings: {
-                ...(restart === undefined ? {} : { restart }),
-                ...(actionSeconds === undefined ? {} : { actionSeconds }),
-            },
-        });
-        add(game);
-        connection.send({ type: 'created', game: game.id, tokens });
-    }
-
     function serve(ws) {
         let game = null;            // after 'join'
-        let playerId = null;
         let budget = MESSAGES_PER_SECOND;
         let work = Promise.resolve();
         const connection = {
@@ -202,23 +192,27 @@ export async function startServer({
         const joinTimer = setTimeout(() => { if (!game) ws.close(1008, 'too slow'); }, JOIN_MS);
 
         async function text(message) {
+            if (message.type === 'join' && !game) {
+                const who = identify(message);
+                await games.visit({ ...who, async visit(found) {
+                    if (ws.readyState !== ws.OPEN)
+                        return;
+                    game = found;
+                    try {
+                        await found.join({ hero: who.hero, kind: message.client, connection });
+                    } catch (err) {
+                        if (found.placeOf(connection) < 0)
+                            game = null;        // refused
+                        throw err;
+                    }
+                } });
+                return;
+            }
             // places are numbered again when empty ones are dropped
-            const place = game?.placeOf(playerId);
-            if (message.type === 'create' && !game) {
-                await create({ message, connection });
-            } else if (message.type === 'join' && !game) {
-                const id = identify(message);
-                const found = players.get(id);
-                if (!found || found.placeOf(id) < 0)
-                    throw new PlayerError('That link belongs to no game on this server.');
-                if (ws.readyState !== ws.OPEN)
-                    return;
-                game = found;
-                playerId = id;
-                await game.connect({
-                    place: game.placeOf(id), kind: message.client, connection,
-                });
-            } else if (message.type === 'hero' && game) {
+            const place = game?.placeOf(connection) ?? -1;
+            if (game && place < 0)
+                return;         // another connection has replaced this one
+            if (message.type === 'hero' && game) {
                 await game.chooseHero({ place, choice: message });
             } else if (message.type === 'start' && game) {
                 await game.startEarly({ place });
@@ -244,14 +238,14 @@ export async function startServer({
         async function handle(message, isBinary) {
             try {
                 if (isBinary)
-                    game?.binary({ place: game.placeOf(playerId), data: message });
+                    game?.binary({ place: game.placeOf(connection), data: message });
                 else
                     await text(message);
             } catch (err) {
                 if (!(err instanceof PlayerError))
                     log(err.stack);
                 connection.send({
-                    type: 'error',
+                    type: 'error', canRetry: Boolean(err.canRetry),
                     text: err instanceof PlayerError ? err.message : 'Something went wrong on the server.',
                 });
             }
@@ -287,7 +281,7 @@ export async function startServer({
         async close() {
             clearInterval(cleaner);
             server.close();
-            await Promise.all([...games].map((game) => game.close()));
+            await games.close();
             for (const ws of sockets.clients)
                 ws.close(1001);
             server.closeAllConnections();
@@ -307,14 +301,14 @@ async function main() {
         },
     });
     if (!values.engine) {
-        console.error('usage: MULTIHERO_PASSWORD=... node server/host.mjs --engine PLAYGROUND'
+        console.error('usage: node server/host.mjs --engine PLAYGROUND'
             + ' [--games DIR] [--port 8080] [--host 127.0.0.1] [--origin URL]... [--debug]');
         process.exit(2);
     }
     const server = await startServer({
         engineDir: path.resolve(values.engine), gamesDir: path.resolve(values.games),
         port: Number(values.port), host: values.host, origins: values.origin,
-        password: process.env.MULTIHERO_PASSWORD, canDebug: values.debug,
+        canDebug: values.debug,
     });
     console.log(`NetHack for several players: ${server.url}/`);
     let isStopping = false;

@@ -18,11 +18,20 @@ tree:
     cd multihero
     npm install
     test/build-engine.sh -p /some/directory
-    MULTIHERO_PASSWORD=... npm start -- --engine /some/directory/playground
+    npm start -- --engine /some/directory/playground
 
-Then open http://127.0.0.1:8080/. The password is needed to create a game.
-Each player gets a link, which is the key to their hero. The game starts when
-everybody has chosen one, or when its creator starts it without the others.
+Then open http://127.0.0.1:8080/. There a player can
+
+- **create a game**: give it a name, and say how many players it is for
+- **join a new game** by its name, until all its places are taken
+- **rejoin a game** by its name and the name of their hero.
+
+Each player chooses a hero after that. The game starts when everybody has
+chosen one, or when its creator starts it without the others. The name of a
+game can be used again when the game has ended.
+
+**There are no passwords yet.** Anybody who can reach the server can create
+games, and whoever knows the names of a game and of a hero can play that hero.
 
 `--games DIR` says where games are kept (`games/`), `--port` and `--host` where
 the server listens. It has no encryption of its own: to let others in, put a
@@ -62,11 +71,20 @@ from there. The old saved game is replaced only when the new one is complete.
   after the game was saved, anybody may go on alone.
 - **A time limit for an action** can be set when the game is created. Then a
   hero whose player is too slow passes turns until the player presses a key.
-- A game that was never started is deleted after a week.
+- A game that was never started is deleted after a week. A saved one is kept,
+  and so is its name.
 
 An engine can only read games that it has saved itself. The server therefore
 keeps a copy of each engine that some game needs, in `.engines` in the
 directory for the games, and goes on using it for that game after an update.
+
+## The parts
+
+| Directory | What is in it |
+|---|---|
+| `client/` | the page: landing page, waiting room, terminal |
+| `server/` | the server: `host.mjs` has the connections, `games.mjs` the games that are open, `game.mjs` one game, `engine.mjs` its NetHack process, `store-local.mjs` what is kept on disk |
+| `shared/` | what the server has in common with the Lambda on AWS (`DEVEL/multihero-aws-plan.md`): who may create, join or rejoin which game |
 
 ## Tests
 

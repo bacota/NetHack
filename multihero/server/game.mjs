@@ -11,14 +11,18 @@
 // after a crash the game goes on from the last one.  It can't save before the
 // first turn, or in the tutorial; a game that is stopped then goes back to
 // gathering, and starts again with the same heroes.
+//
+// What is known about the game is in its record (shared/requests.mjs), which
+// a store keeps (store-local.mjs or store-aws.mjs).
 
-import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { PlayerError, refuse } from '../shared/errors.mjs';
+import { isSameHero, isValidHeroName } from '../shared/names.mjs';
+import { checkJoin, checkRejoin, WEEK_MS } from '../shared/requests.mjs';
 import * as terminal from './clients/terminal.mjs';
 import { Engine, optionLines } from './engine.mjs';
-import { newPlayer } from './identity.mjs';
-import { checkChoice, completeChoice, isValidName } from './roles.mjs';
+import { checkChoice, completeChoice } from './roles.mjs';
 
 const CLIENT_KINDS = new Map([[terminal.kind, terminal]]);
 const SHARED_FILES = ['nethack', 'nhdat', 'symbols', 'license'];
@@ -27,23 +31,15 @@ const SCREEN = { rows: 24, cols: 80 };
 const MAX_OPTIONS_TEXT = 4000;
 const MAX_OPTION = 200;
 const MAX_CHAT = 500;
-const WEEK_MS = 7 * 24 * 3600 * 1000;
 const SAVE_FILE = path.join('save', 'game');
 
 // how many players must be there to go on with a saved game; those who are
 // there must all agree
-const RESTART_RULES = {
+const IS_ENOUGH = {
     everyone: () => false,
     majority: ({ present, living }) => present > living / 2,
     anyone: () => true,
 };
-const MAX_SECONDS = 24 * 3600;
-const DEFAULT_SETTINGS = { restart: 'majority', actionSeconds: 0 };
-
-// an error whose text the player may see
-export class PlayerError extends Error {}
-
-const refuse = (text) => { throw new PlayerError(text); };
 
 async function isRunning(pid) {
     try {
@@ -71,7 +67,7 @@ async function writeSysconf({ from, to, isDebug }) {
 
 export class Game {
     #dir;
-    #server;            // { rules, engineDir, engineEnv, graceMs, log }
+    #server;            // see startServer() in host.mjs
     #meta;
     #connections;       // for each place, or null
     #screens = [];      // for each place, while running
@@ -79,6 +75,7 @@ export class Game {
     #turnOf = null;     // the place the engine waits for
     #starting = null;   // promise
     #stopReason = null; // 'nobody', 'agreed' or 'server', once it is to stop
+    #isExiting = false; // the engine has ended, and the players aren't told yet
     #isClosing = false;
     #graceTimers = [];  // for each place whose player has gone
     #isAside = [];      // for each place: the hero is off the map
@@ -97,58 +94,44 @@ export class Game {
         this.#connections = meta.places.map(() => null);
     }
 
-    // returns the game and the tokens of its places
-    static async create({ gamesDir, server, places, settings = {}, isDebug = false }) {
-        const { restart, actionSeconds } = { ...DEFAULT_SETTINGS, ...settings };
-        if (!Object.hasOwn(RESTART_RULES, restart))
-            refuse('There is no such rule for going on with a saved game.');
-        if (!Number.isInteger(actionSeconds) || actionSeconds < 0 || actionSeconds > MAX_SECONDS
-            || (actionSeconds > 0 && actionSeconds < server.minActionSeconds))
-            refuse(`The time for an action is 0, for no limit, or ${server.minActionSeconds} to ${MAX_SECONDS} seconds.`);
-        const id = randomBytes(8).toString('hex');
-        const dir = path.join(gamesDir, id);
-        await fs.mkdir(path.join(dir, 'save'), { recursive: true });
-        for (const name of OWN_FILES)
-            await fs.writeFile(path.join(dir, name), '');
-        await writeSysconf({
-            from: path.join(server.engineDir, 'sysconf'), to: path.join(dir, 'sysconf'), isDebug,
-        });
-        const players = Array.from({ length: places }, newPlayer);
-        const game = new Game({
-            dir,
-            server,
-            meta: {
-                id, isDebug, state: 'gathering', created: new Date().toISOString(),
-                seen: new Date().toISOString(), engine: server.engineId,
-                settings: { restart, actionSeconds }, saved: null,
-                places: players.map(({ playerId }) => ({ playerId, hero: null })),
-            },
-        });
-        await game.#useEngine();
-        await game.#store();
-        return { game, tokens: players.map(({ token }) => token) };
-    }
-
-    // a game from an earlier run of the server
-    static async load({ dir, server }) {
-        const meta = JSON.parse(await fs.readFile(path.join(dir, 'game.json'), 'utf8'));
-        const game = new Game({ dir, server, meta });
-        if (meta.state === 'running') {
+    // a game whose record says that it hasn't started, or that an earlier
+    // server ran it
+    static async open({ dir, server, record }) {
+        const game = new Game({ dir, server, meta: record });
+        await game.#prepareDir();
+        if (record.state === 'running') {
             // the server stopped without stopping the engine, which notices
             // that and saves the game
-            for (let i = 0; i < 100 && meta.pid && await isRunning(meta.pid); i++)
+            for (let i = 0; i < 100 && record.pid && await isRunning(record.pid); i++)
                 await new Promise((resolve) => setTimeout(resolve, 100));
+            delete record.pid;
             const file = await game.#saveFile();
-            if (file && file.mtimeMs > Date.parse(meta.saved?.at ?? 0))
-                game.#noteSave(meta.saved?.turn ?? null);
+            if (file && file.mtimeMs > Date.parse(record.saved?.at ?? 0))
+                game.#noteSave(record.saved?.turn ?? null);
             else if (file)
                 game.#forgetSinceSave();    // the engine was killed too
-            meta.state = file ? 'saved' : game.#isUnbegun ? 'gathering' : 'ended';
+            record.state = file ? 'saved' : game.#isUnbegun ? 'gathering' : 'ended';
             await game.#store();
-        } else if (meta.state === 'gathering' && meta.saved) {
-            meta.state = 'saved';
+        } else if (record.state === 'gathering' && record.saved) {
+            record.state = 'saved';
         }
         return game;
+    }
+
+    // what the engine needs, except its program and data files if the game
+    // hasn't been saved: then it gets the newest when it starts
+    async #prepareDir() {
+        const { isDebug, saved, engine } = this.#meta;
+        await fs.mkdir(path.join(this.#dir, 'save'), { recursive: true });
+        for (const name of OWN_FILES)
+            await fs.writeFile(path.join(this.#dir, name), '', { flag: 'a' });
+        const sysconf = path.join(this.#dir, 'sysconf');
+        if (!await fs.stat(sysconf).catch(() => null))
+            await writeSysconf({
+                from: path.join(this.#server.engineDir, 'sysconf'), to: sysconf, isDebug,
+            });
+        if (saved)
+            await this.#useEngine(engine);
     }
 
     // nothing has been saved yet, and nobody has died or left
@@ -157,36 +140,30 @@ export class Game {
     }
 
     get id() { return this.#meta.id; }
+    get key() { return this.#meta.key; }
+    get record() { return this.#meta; }
     get state() { return this.#meta.state; }
-    // the build it needs, if any
-    get engineId() {
-        return this.state === 'ended' || !this.#meta.saved ? null : this.#meta.engine;
+    get #hasConnections() { return this.#connections.some((c) => c); }
+
+    // it runs, or players wait for others
+    get isActive() {
+        return this.#isBusy || (this.state === 'gathering' && this.#hasConnections);
     }
 
-    // nobody has wanted to play it for a week, and it never started
-    get isAbandoned() {
-        return this.state === 'gathering' && !this.#meta.saved
-            && this.#connections.every((c) => !c)
-            && Date.now() - Date.parse(this.#meta.seen) > WEEK_MS;
+    // nobody is here and nothing happens: the server needn't keep it
+    get isFree() { return !this.#isBusy && !this.#hasConnections; }
+
+    get #isBusy() {
+        return this.#engine !== null || this.#starting !== null || this.#isExiting;
     }
 
-    async remove() {
-        this.#meta.state = 'ended';
-        await fs.rm(this.#dir, { recursive: true });
-    }
+    // -1 if it has none any more
+    placeOf(connection) { return this.#connections.indexOf(connection); }
 
-    get playerIds() { return this.#meta.places.map((place) => place.playerId); }
-
-    // -1 after the place has been dropped
-    placeOf(playerId) { return this.playerIds.indexOf(playerId); }
-
-    // one after the other, because they use the same file
+    // one after the other, so that the last one stays
     #store() {
-        const file = path.join(this.#dir, 'game.json');
-        this.#storing = this.#storing.catch(() => {}).then(async () => {
-            await fs.writeFile(`${file}.new`, `${JSON.stringify(this.#meta, null, 1)}\n`);
-            await fs.rename(`${file}.new`, file);
-        });
+        this.#storing = this.#storing.catch(() => {})
+            .then(() => this.#server.store.update(this.#meta));
         return this.#storing;
     }
 
@@ -205,6 +182,7 @@ export class Game {
             turn, at: new Date().toISOString(),
             fates: this.#meta.places.map(({ fate }) => fate ?? null),
         };
+        this.#server.store.noteSave({ record: this.#meta, file: path.join(this.#dir, SAVE_FILE) });
     }
 
     // the game goes back to the last saved one, where heroes may be alive who
@@ -254,9 +232,11 @@ export class Game {
 
     // --- connections: { send(message), sendBinary(data, onSent), close(reason) }
 
-    async connect({ place, kind, connection }) {
+    // a player comes: with the name of their hero, or to choose one
+    async join({ hero, kind, connection }) {
         if (!CLIENT_KINDS.has(kind))
             refuse('This server has no games for that kind of client.');
+        const place = this.#findPlace(hero);
         this.#connections[place]?.close('replaced');
         this.#connections[place] = connection;
         clearTimeout(this.#graceTimers[place]);
@@ -265,9 +245,9 @@ export class Game {
         if (this.state === 'saved')
             this.#meta.state = 'gathering';
         this.#meta.places[place].kind = kind;
-        this.#meta.seen = new Date().toISOString();
+        this.#meta.usedAt = new Date().toISOString();
         connection.send({
-            type: 'hello', game: this.id, place, protocol: 1, state: this.state,
+            type: 'hello', game: this.#meta.name, place, protocol: 2, state: this.state,
             rules: this.#server.rules,
         });
         await this.#store();
@@ -278,10 +258,20 @@ export class Game {
         } else {
             await this.#startIfReady();
         }
-        if (this.#meta.places[place].fate)
-            await this.#sendFate(place);
-        else if (this.state === 'ended')
-            connection.send({ type: 'ended', state: 'ended' });
+    }
+
+    #findPlace(hero) {
+        const { name } = this.#meta;
+        if (hero !== undefined)
+            return checkRejoin({ name, hero, record: this.#meta });
+        checkJoin({ name, record: this.#meta });
+        if (this.#starting)
+            refuse('That game is just starting.', { status: 409 });
+        // a player without a hero has a place only while connected
+        const place = this.#meta.places.findIndex((p, i) => !p.hero && !this.#connections[i]);
+        if (place < 0)
+            refuse('That game is full.', { status: 409 });
+        return place;
     }
 
     // a hero has left the game, or it is over: tell their player how it went
@@ -309,7 +299,8 @@ export class Game {
         // those who are left may have agreed already
         this.#stopIfAgreed();
         this.#startIfReady()
-            .catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`));
+            .catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`))
+            .finally(() => this.#server.changed(this));
     }
 
     // a player hasn't come back
@@ -326,7 +317,7 @@ export class Game {
         const present = this.#present().length;
         const { saved, settings } = this.#meta;
         return present > 0
-            && (RESTART_RULES[settings.restart]({ present, living: this.#living().length })
+            && (IS_ENOUGH[settings.restart]({ present, living: this.#living().length })
                 // a friend who has vanished doesn't end the game for good
                 || Date.now() - Date.parse(saved.at) > WEEK_MS);
     }
@@ -415,10 +406,9 @@ export class Game {
     async chooseHero({ place, choice }) {
         this.#checkGathering();
         const { name, options = '' } = choice;
-        if (!isValidName(name))
+        if (!isValidHeroName(name))
             refuse('A name has 1 to 31 letters and digits.');
-        if (this.#meta.places.some(({ hero }, i) =>
-            i !== place && hero?.name.toLowerCase() === name.toLowerCase()))
+        if (this.#meta.places.some(({ hero }, i) => i !== place && hero && isSameHero(hero.name, name)))
             refuse('Another hero has that name already.');
         if (typeof options !== 'string' || options.length > MAX_OPTIONS_TEXT
             || optionLines(options).some((o) => o.length > MAX_OPTION || /[^\x20-\x7e]/.test(o)))
@@ -470,7 +460,10 @@ export class Game {
     // --- the engine
 
     #start() {
-        this.#starting ??= this.#startEngine().finally(() => { this.#starting = null; });
+        this.#starting ??= this.#startEngine().finally(() => {
+            this.#starting = null;
+            this.#server.changed(this);
+        });
         return this.#starting;
     }
 
@@ -487,7 +480,7 @@ export class Game {
             for (const place of places)
                 Object.assign(place.hero, completeChoice(this.#server.rules, place.hero));
             // the server may have a newer engine than when the game was made
-            await this.#useEngine();
+            await this.#useEngine(this.#server.engineId);
         }
         await this.#removeLeftovers();
         this.#stopReason = null;
@@ -516,8 +509,14 @@ export class Game {
             },
         });
         this.#engine = engine;
-        engine.exited.then((result) => this.#exited(result))
-            .catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`));
+        engine.exited.then((result) => {
+            this.#isExiting = true;
+            return this.#exited(result);
+        }).catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`))
+            .finally(() => {
+                this.#isExiting = false;
+                this.#server.changed(this);
+            });
         this.#meta.state = 'running';
         this.#meta.pid = engine.pid;
         await this.#store();
@@ -537,13 +536,13 @@ export class Game {
             this.#requestStop('nobody');
     }
 
-    async #useEngine() {
+    async #useEngine(id) {
         for (const name of SHARED_FILES) {
             const link = path.join(this.#dir, name);
             await fs.rm(link, { force: true });
-            await fs.symlink(path.relative(this.#dir, path.join(this.#server.engineDir, name)), link);
+            await fs.symlink(path.relative(this.#dir, path.join(this.#server.buildsDir, id, name)), link);
         }
-        this.#meta.engine = this.#server.engineId;
+        this.#meta.engine = id;
     }
 
     #control(message) {
@@ -642,6 +641,11 @@ export class Game {
             if (isSaved)
                 connection?.close('saved');
         }));
+    }
+
+    // when nothing is left to be written
+    async stored() {
+        await this.#storing;
     }
 
     // the server stops

@@ -11,7 +11,7 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../server/host.mjs';
 import { buildEngine } from './lib/build.mjs';
-import { Client } from './lib/client.mjs';
+import { Client, createGame } from './lib/client.mjs';
 import { runFuzzer } from './lib/fuzz.mjs';
 import { makePlayground } from './lib/trace.mjs';
 
@@ -19,7 +19,6 @@ const TURNS = Number(process.env.NH_TESTTURNS ?? 5000);
 const SEEDS = Number(process.env.NH_TESTSEEDS ?? 4);
 const ROLES = ['Valkyrie', 'Wizard', 'Samurai', 'Priest', 'Tourist', 'Knight'];
 const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time';
-const PASSWORD = 'xyzzy';
 
 let build;
 before(async () => { build = await buildEngine({ name: 'current' }); });
@@ -92,7 +91,7 @@ describe('scenes', { concurrency: true }, () => {
     before(async () => {
         gamesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nhheroes-'));
         server = await startServer({
-            port: 0, engineDir: path.join(build, 'playground'), gamesDir, password: PASSWORD,
+            port: 0, engineDir: path.join(build, 'playground'), gamesDir,
             engineEnv: { NH_TESTSEED: '3' }, graceMs: 200, log: (line) => log.push(line),
         });
     });
@@ -102,18 +101,19 @@ describe('scenes', { concurrency: true }, () => {
         await fs.rm(gamesDir, { recursive: true, force: true });
     });
 
-    const connect = async (token) => {
+    // names: { game, hero }, without a hero to join a new game
+    const connect = async (names) => {
         const client = await Client.open(server.url);
-        client.send({ type: 'join', token, client: 'terminal' });
+        client.send({ type: 'join', ...names, client: 'terminal' });
         client.place = (await client.message('hello')).place;
         return client;
     };
-    const createPlaces = async (places) => {
-        const client = await Client.open(server.url);
-        client.send({ type: 'create', password: PASSWORD, places });
-        const { tokens } = await client.message('created');
-        await client.close();
-        return tokens;
+    const joinNew = async ({ players, count = players }) => {
+        const game = await createGame({ url: server.url, players });
+        const clients = [];
+        while (clients.length < count)
+            clients.push(await connect({ game }));
+        return { game, clients };
     };
     // keep answering --More-- until every hero has the map
     const begin = async (clients) => {
@@ -127,12 +127,11 @@ describe('scenes', { concurrency: true }, () => {
         }
     };
     const playTwo = async (options = [OPTIONS, OPTIONS]) => {
-        const tokens = await createPlaces(2);
-        const clients = await Promise.all(tokens.map(connect));
+        const { game, clients } = await joinNew({ players: 2 });
         clients[0].send({ type: 'hero', name: 'Alice', role: 'Valkyrie', race: 'human', options: options[0] });
         clients[1].send({ type: 'hero', name: 'Bob', role: 'Archeologist', race: 'human', options: options[1] });
         await begin(clients);
-        return { tokens, clients };
+        return { game, clients };
     };
     const map = (client) => client.text().split('\n').slice(1, 22);
     const count = (client) => map(client).join('').split('@').length - 1;
@@ -195,8 +194,7 @@ describe('scenes', { concurrency: true }, () => {
     });
 
     test('the creator can start without the others', async () => {
-        const tokens = await createPlaces(4);
-        const clients = await Promise.all(tokens.slice(0, 3).map(connect));
+        const { game, clients } = await joinNew({ players: 4, count: 3 });
         const [first, second, third] = clients;
         assert.match(await second.refused({ type: 'start' }), /who created/);
         assert.match(await first.refused({ type: 'start' }), /own hero first/);
@@ -210,23 +208,21 @@ describe('scenes', { concurrency: true }, () => {
         await begin([first, third]);
         assert.equal((await third.message('place')).place, 1);
         assert.match(third.text(), /Carol the/);
-        for (const token of [tokens[1], tokens[3]]) {
-            const late = await Client.open(server.url);
-            assert.match(await late.refused({ type: 'join', token, client: 'terminal' }), /no game/);
-            await late.close();
-        }
+        const late = await Client.open(server.url);
+        assert.match(await late.refused({ type: 'join', game, client: 'terminal' }), /has started/);
+        await late.close();
         await closeAll([first, third]);
     });
 
     test('the others play on without somebody who has gone', async () => {
-        const { tokens, clients } = await playTwo();
+        const { game, clients } = await playTwo();
         const [alice, bob] = clients;
         await bob.close();
         const before = turn(alice);
         for (let i = 0; i < 10; i++)
             alice.type('s');
         await alice.until(() => turn(alice) >= before + 5, 'Bob is played automatically');
-        const back = await connect(tokens[1]);
+        const back = await connect({ game, hero: 'Bob' });
         await back.screen(/Bob the Digger/);
         alice.type('s');
         await back.until(() => turnOf(back) === 1, 'Bob is asked again');
@@ -234,7 +230,7 @@ describe('scenes', { concurrency: true }, () => {
     });
 
     test('a player whose hero is gone gets the log, and the others play on', async () => {
-        const { tokens, clients } = await playTwo();
+        const { game, clients } = await playTwo();
         const [alice, bob] = clients;
         alice.type('s');
         await bob.until(() => turnOf(bob) === 1, 'Bob\'s turn');
@@ -251,8 +247,8 @@ describe('scenes', { concurrency: true }, () => {
         await alice.until(() => turn(alice) >= before + 3, 'Alice plays on');
         await bob.close();
         const back = await Client.open(server.url);
-        back.send({ type: 'join', token: tokens[1], client: 'terminal' });
-        assert.equal((await back.message('ended')).how, 'quit');
+        assert.match(await back.refused({ type: 'join', game, hero: 'Bob', client: 'terminal' }),
+                     /Bob is no longer in that game/);
         // and the last one ends the game
         alice.type('#quit\n');
         await alice.screen(/Really quit/);

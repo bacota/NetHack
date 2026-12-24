@@ -29,7 +29,7 @@ html, body {
     margin-bottom: 0.25rem;
 }
 
-.page input, .page textarea, .page select {
+.page input:not([type=radio]), .page textarea, .page select {
     width: 100%;
     box-sizing: border-box;
     font: 1rem ui-monospace, monospace;
@@ -71,10 +71,32 @@ kbd, code {
     gap: 0.5rem 1rem;
 }
 
-#problem {
+.actions {
+    border: 1px solid #555;
+    padding: 0.5rem 1rem;
+}
+
+.actions label {
+    padding: 0.2rem 0;
+}
+
+#problem, .notice {
     text-align: center;
     margin: 0;
     padding: 0.4rem;
+}
+
+.notice {
+    background: #112;
+}
+
+.notice button {
+    margin-left: 0.6rem;
+    padding: 0.1rem 0.8rem;
+}
+
+a {
+    color: var(--accent);
 }
 
 #game {
@@ -92,7 +114,7 @@ kbd, code {
     background: #112;
 }
 
-#missing, #save-vote {
+#missing, #save-vote, #over {
     flex: none;
     margin: 0;
     padding: 0.2rem 0.6rem;

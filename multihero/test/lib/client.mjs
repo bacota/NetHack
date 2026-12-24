@@ -6,6 +6,24 @@ import WebSocket from 'ws';
 
 const TIMEOUT_MS = 10_000;
 
+// a request from the landing page: { status, body }
+export async function request(url, body) {
+    const response = await fetch(`${url}/api/play`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+}
+
+let games = 0;
+
+// creates a game with a name of its own, and returns the name
+export async function createGame({ url, players = 1, game = `game ${++games}`, ...more }) {
+    const { status, body } = await request(url, { action: 'create', game, players, ...more });
+    if (status !== 200)
+        throw new Error(`${status} ${JSON.stringify(body)}`);
+    return game;
+}
+
 export class Client {
     static #open = new Set();
 

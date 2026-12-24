@@ -21,10 +21,6 @@ export async function loadRoles(engineDir) {
     return JSON.parse(stdout);
 }
 
-// NetHack would read a '-' as the start of a role
-export const isValidName = (name) =>
-    typeof name === 'string' && /^[A-Za-z0-9]{1,31}$/.test(name);
-
 // the combinations that fit a choice; '' or a missing aspect fits all
 function fitting(rules, choice) {
     const wanted = ASPECTS.map(({ key, list }) => {

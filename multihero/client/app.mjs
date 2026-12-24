@@ -1,33 +1,42 @@
-// Everything but the terminal: the connection to the server, the page for a
-// new game, the choice of a hero, and the line above the game.  Text messages
+// Everything but the terminal: the landing page, the connection to the
+// server, the choice of a hero, and the line above the game.  Text messages
 // are JSON (server/host.mjs); binary ones go to and from the terminal.
+//
+// Before every connection the page asks whether it may play (POST api/play);
+// on AWS that also starts the server if it isn't running.
 
 import { createTerminal } from './term.mjs';
 
 const RETRY_MS = 2000;
+// after a lost connection
+const GIVE_UP_MS = 5 * 60_000;
 const NOTICE_MS = 10_000;
 // how often to check that the server is still there, and how long it has to
 // answer or to accept a connection
 const CHECK_MS = 10_000;
 const ANSWER_MS = 5000;
+const ASK_MS = 15_000;
 const ASPECTS = [
     ['role', 'roles'], ['race', 'races'], ['gender', 'genders'], ['align', 'alignments'],
 ];
 
 const $ = (id) => document.getElementById(id);
-const token = location.hash.slice(1);
+// the game that this page is for: { game, hero }, without a hero before one
+// is chosen; null on the landing page
+let session = null;
+let isPlaying = false;      // the server has said hello on this connection
+let lostSince = null;       // when the connection was lost
+let retryTimer = null;
 let socket = null;
 let answerTimer = null;    // while something must come from the server
 let terminal = null;
 let ownPlace = null;
 let rules = null;
 let places = [];
-// the links for the other players, which only the creator's browser knows
-const LINKS_KEY = `links ${token}`;
 let isOver = false;
 
 function show(id) {
-    for (const page of ['create', 'lobby', 'game'])
+    for (const page of ['landing', 'lobby', 'game'])
         $(page).hidden = page !== id;
 }
 
@@ -36,13 +45,48 @@ function showProblem(text) {
     $('problem').hidden = !text;
 }
 
+function showWaiting(text) {
+    $('waiting').textContent = text;
+    $('waiting').hidden = !text;
+}
+
+// the game doesn't go on by itself, but the player can come back to it
+function offerReturn(text, button = 'Rejoin') {
+    $('return-text').textContent = text;
+    $('return-button').textContent = button;
+    $('return').hidden = !text;
+}
+
 const send = (message) => socket.send(JSON.stringify(message));
+
+// --- the address: #join/GAME or #rejoin/GAME/HERO, which holds nothing
+// secret and fills in the form
+
+const addressOf = ({ game, hero }) =>
+    `#${[hero ? 'rejoin' : 'join', game, ...(hero ? [hero] : [])].map(encodeURIComponent).join('/')}`;
+
+function readAddress() {
+    try {
+        const [action, game, hero] = location.hash.slice(1).split('/').map(decodeURIComponent);
+        if (game && (action === 'join' || (action === 'rejoin' && hero)))
+            return { game, hero: action === 'rejoin' ? hero : undefined };
+    } catch {
+        // not one of ours
+    }
+    return null;
+}
+
+function setSession(wanted) {
+    session = wanted;
+    // unlike a change of location.hash, this doesn't cause an event
+    history.replaceState(null, '', addressOf(session));
+}
 
 function showTerminal() {
     show('game');
     // its size depends on that of the visible element
     terminal ??= createTerminal($('terminal'), (bytes) => {
-        if (socket.readyState === WebSocket.OPEN)
+        if (socket?.readyState === WebSocket.OPEN)
             socket.send(bytes);
     });
     terminal.focus();
@@ -67,21 +111,6 @@ function fillChoices() {
     updateChoices();
 }
 
-function showLinks() {
-    const tokens = JSON.parse(localStorage.getItem(LINKS_KEY) ?? '[]');
-    $('invite').hidden = !tokens.length;
-    $('links').replaceChildren(...tokens.map((other, i) => {
-        const item = document.createElement('li');
-        const link = document.createElement('input');
-        link.readOnly = true;
-        link.value = new URL(`#${other}`, location.href).href;
-        link.setAttribute('aria-label', `Link for player ${i + 2}`);
-        link.addEventListener('focus', () => link.select());
-        item.append(link);
-        return item;
-    }));
-}
-
 const nameOf = (place) => places[place]?.hero?.name ?? 'another player';
 
 function showPlaces() {
@@ -103,6 +132,12 @@ function showSaved({ saved, start }) {
     $('saved-hint').hidden = !saved;
     $('start-vote').hidden = !start?.isAllowed || Boolean(places[ownPlace]?.fate);
     $('lobby-title').textContent = saved ? 'Saved game' : 'Your hero';
+    const free = places.filter(({ hero, isConnected }) => !hero && !isConnected).length;
+    $('game-hint').textContent = `The game "${session.game}" is for ${places.length} `
+        + `${places.length === 1 ? 'player' : 'players'}`
+        + `${free ? `, and ${free} ${free === 1 ? 'place is' : 'places are'} free` : ''}.`;
+    $('invite').hidden = !free;
+    $('link').value = new URL(addressOf({ game: session.game }), location.href).href;
     if (!saved)
         return;
     $('hero-waiting').hidden = true;
@@ -133,6 +168,8 @@ function showProposal(proposal) {
 }
 
 const LOST = 'The connection to the server is lost; trying again.';
+const howToReturn = () => `To go on later, choose "Rejoin a game" on the start page, with the game `
+    + `"${session.game}"${session.hero ? ` and the hero ${session.hero}` : ''}.`;
 const FATES = {
     died: 'Your hero has died.',
     quit: 'Your hero has given up.',
@@ -141,16 +178,17 @@ const FATES = {
 };
 
 const onMessage = {
-    created({ tokens }) {
-        const [own, ...others] = tokens;
-        if (others.length)
-            localStorage.setItem(`links ${own}`, JSON.stringify(others));
-        location.hash = own;            // which reloads the page
-    },
     hello(message) {
+        isPlaying = true;
+        lostSince = null;
         ownPlace = message.place;
         rules = message.rules;
         isOver = false;
+        setSession({ ...session, game: message.game });
+        showProblem('');
+        showWaiting('');
+        $('over').hidden = true;
+        $('log').hidden = true;
         // a new connection to the same game keeps what has been chosen
         if (!$('role').options.length)
             fillChoices();
@@ -160,8 +198,10 @@ const onMessage = {
     },
     lobby(message) {
         places = message.places;
-        showLinks();
-        const isChosen = Boolean(places[ownPlace]?.hero);
+        const ownHero = places[ownPlace]?.hero;
+        const isChosen = Boolean(ownHero);
+        if (isChosen && session.hero !== ownHero.name)
+            setSession({ ...session, hero: ownHero.name });
         $('start').hidden = ownPlace !== 0 || !isChosen || places.length === 1;
         $('hero-waiting').hidden = !isChosen;
         showPlaces();
@@ -189,21 +229,27 @@ const onMessage = {
         isOver = true;
         showTerminal();
         $('status').textContent = {
-            saved: 'The game is saved. Reload the page to go on.',
-            crashed: isSaved ? 'The game has crashed. Reload the page to go on from when it was last saved.'
+            saved: 'The game is saved.',
+            crashed: isSaved ? 'The game has crashed. It can go on from when it was last saved.'
                 : 'The game has crashed.',
             left: `${FATES[how] ?? 'Your hero has left the game.'} The others play on.`,
         }[state] ?? 'The game is over.';
+        if (state === 'saved' || isSaved)
+            offerReturn(howToReturn());
+        $('over').hidden = false;
         $('save-vote').hidden = true;
         $('missing').hidden = true;
         $('log').hidden = !log;
         $('log-text').textContent = log;
     },
     chat() {},
-    error({ text }) {
+    error({ text, canRetry }) {
+        if (!isPlaying) {
+            refused({ text, canRetry });
+            return;
+        }
         showProblem(text);
-        for (const button of document.querySelectorAll('button'))
-            button.disabled = false;
+        $('vote-start').disabled = false;
     },
 };
 
@@ -219,7 +265,7 @@ function stopExpecting() {
 // The browser doesn't notice when the other end has gone without a word, for
 // example while the computer slept.  Pages can't send a WebSocket ping.
 function check() {
-    if (isOver || document.hidden || socket.readyState !== WebSocket.OPEN)
+    if (isOver || document.hidden || socket?.readyState !== WebSocket.OPEN)
         return;
     send({ type: 'ping' });
     expectAnswer();
@@ -229,9 +275,88 @@ function check() {
 function giveUp() {
     const dead = socket;
     stopExpecting();
-    showProblem(LOST);
-    connect();
+    socket = null;
+    lost();
     dead.close();
+}
+
+function lost() {
+    isPlaying = false;
+    lostSince ??= Date.now();
+    showWaiting('');
+    if (Date.now() - lostSince > GIVE_UP_MS) {
+        showProblem('');
+        offerReturn('The server can\'t be reached.', 'Try again');
+        return;
+    }
+    showProblem(LOST);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(enter, RETRY_MS);
+}
+
+// the server doesn't let this player in
+function refused({ text, canRetry }) {
+    abandon();
+    if (canRetry) {
+        retryTimer = setTimeout(enter, RETRY_MS);
+        return;
+    }
+    // if it is there already, it stays as it was filled in
+    if ($('landing').hidden)
+        showLanding(session);
+    session = null;
+    showWaiting('');
+    showProblem(text);
+}
+
+// no connection, and none that is about to be made
+function abandon() {
+    clearTimeout(retryTimer);
+    stopExpecting();
+    const old = socket;
+    socket = null;
+    isPlaying = false;
+    old?.close();
+}
+
+// Ask whether we may play.  Returns the answer, or null after a refusal.
+async function ask(request) {
+    const response = await fetch('api/play', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(request), signal: AbortSignal.timeout(ASK_MS),
+    });
+    const answer = await response.json();
+    if (response.ok)
+        return answer;
+    if (response.status >= 500)
+        throw new Error(answer.error);
+    refused({ text: answer.error });
+    return null;
+}
+
+// go to the game of this session
+async function enter() {
+    abandon();
+    offerReturn('');
+    const wanted = session;
+    let answer;
+    try {
+        answer = await ask({ action: wanted.hero ? 'rejoin' : 'join', ...wanted });
+    } catch {
+        if (session === wanted)
+            lost();
+        return;
+    }
+    if (!answer || session !== wanted)
+        return;
+    if (answer.server !== 'ready') {
+        showProblem('');
+        showWaiting('The server is starting. This takes about a minute.');
+        lostSince = null;
+        retryTimer = setTimeout(enter, RETRY_MS);
+        return;
+    }
+    connect();
 }
 
 function connect() {
@@ -250,13 +375,9 @@ function connect() {
         listener(event);
     });
     on('open', () => {
-        showProblem('');
         // the server sends the whole screen
         terminal?.reset();
-        if (token)
-            send({ type: 'join', token, client: 'terminal' });
-        else
-            show('create');
+        send({ type: 'join', ...session, client: 'terminal' });
     });
     on('message', ({ data }) => {
         if (typeof data === 'string') {
@@ -267,25 +388,73 @@ function connect() {
         }
     });
     on('close', ({ reason }) => {
-        if (reason === 'replaced') {
-            showProblem('This game is open in another window. Reload the page to play here.');
-        } else if (reason === 'started without you') {
-            showProblem('The game has started without you.');
-        } else if (!isOver) {
-            showProblem(LOST);
-            setTimeout(connect, RETRY_MS);
-        }
+        socket = null;
+        if (reason === 'replaced')
+            offerReturn('This game is open in another window.', 'Play here');
+        else if (reason === 'started without you')
+            refused({ text: 'The game has started without you.' });
+        else if (!isOver)
+            lost();
     });
 }
 
-$('create-form').addEventListener('submit', (event) => {
-    event.preventDefault();
+// --- the landing page
+
+const chosenAction = () => document.querySelector('input[name=action]:checked').value;
+
+function updateForm() {
+    const action = chosenAction();
+    $('create-lines').hidden = action !== 'create';
+    $('own-hero-line').hidden = action !== 'rejoin';
+    $('own-hero').required = action === 'rejoin';
+}
+
+function showLanding(known) {
+    show('landing');
+    showWaiting('');
+    offerReturn('');
+    if (known) {
+        document.querySelector(`input[value=${known.hero ? 'rejoin' : 'join'}]`).checked = true;
+        $('game-name').value = known.game;
+        $('own-hero').value = known.hero ?? '';
+    }
+    updateForm();
+}
+
+async function submitForm(button) {
+    const action = chosenAction();
+    // as the server will show it
+    const game = $('game-name').value.trim().replace(/ +/g, ' ');
     showProblem('');
-    event.submitter.disabled = true;
-    send({ type: 'create', password: $('password').value,
-        places: Number($('places-wanted').value), restart: $('restart').value,
-        actionSeconds: Number($('action-seconds').value) });
+    button.disabled = true;
+    try {
+        if (action === 'create' && !await ask({
+            action, game, players: Number($('players').value), requestId: crypto.randomUUID(),
+            settings: {
+                restart: $('restart').value, actionSeconds: Number($('action-seconds').value),
+            },
+        }))
+            return;
+        setSession({ game, hero: action === 'rejoin' ? $('own-hero').value : undefined });
+        await enter();
+    } catch {
+        showProblem('The server can\'t be reached. Try again.');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+$('play-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    submitForm(event.submitter ?? $('play-form').querySelector('button'));
 });
+for (const choice of document.querySelectorAll('input[name=action]'))
+    choice.addEventListener('change', updateForm);
+$('return-button').addEventListener('click', () => {
+    lostSince = null;
+    enter();
+});
+$('link').addEventListener('focus', () => $('link').select());
 $('hero-form').addEventListener('submit', (event) => {
     event.preventDefault();
     showProblem('');
@@ -307,10 +476,26 @@ for (const [id, on, yes] of [['vote-start', 'start', true], ['vote-save', 'save'
     });
 for (const [key] of ASPECTS)
     $(key).addEventListener('change', updateChoices);
-window.addEventListener('hashchange', () => location.reload());
+// somebody has pasted another address
+window.addEventListener('hashchange', () => {
+    abandon();
+    session = null;
+    showProblem('');
+    showLanding(readAddress());
+});
 setInterval(check, CHECK_MS);
 window.addEventListener('online', check);
 document.addEventListener('visibilitychange', check);
 // for the browser tests
 globalThis.multihero = { screenText: () => terminal?.text() ?? [] };
-connect();
+
+// Reloading the page goes on with the game.  Any other way of opening the
+// address only fills in the form: a browser that restores old tabs shouldn't
+// start the server.
+const known = readAddress();
+if (known && performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+    session = known;
+    enter();
+} else {
+    showLanding(known);
+}

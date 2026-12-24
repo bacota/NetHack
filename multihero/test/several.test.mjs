@@ -8,9 +8,8 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../server/host.mjs';
 import { buildEngine } from './lib/build.mjs';
-import { Client } from './lib/client.mjs';
+import { Client, createGame, request } from './lib/client.mjs';
 
-const PASSWORD = 'xyzzy';
 const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!safe_wait';
 const HEROES = [
     { name: 'Alice', role: 'Valkyrie', race: 'human', gender: 'female', align: 'neutral' },
@@ -41,7 +40,7 @@ async function serve(more = {}) {
     const gamesDir = more.gamesDir ?? path.join(topDir, `games${count++}`);
     const log = [];
     const server = await startServer({
-        port: 0, engineDir, password: PASSWORD, canDebug: true, minActionSeconds: 1,
+        port: 0, engineDir, canDebug: true, minActionSeconds: 1,
         engineEnv: { NH_TESTSEED: '3' }, log: (line) => log.push(line), ...more, gamesDir,
     });
     servers.add(server);
@@ -53,17 +52,19 @@ async function stop(server) {
     await server.close();
 }
 
-async function create({ server, places, ...more }) {
-    const client = await Client.open(server.url);
-    client.send({ type: 'create', password: PASSWORD, places, ...more });
-    const { game, tokens } = await client.message('created');
-    await client.close();
-    return { game, tokens };
+// Returns the id of the game, which is the name of its directory, and for
+// each place who plays there: { game, hero }.
+async function create({ server, places, ...settings }) {
+    const name = await createGame({ url: server.url, players: places, settings });
+    for (const id of await fs.readdir(server.gamesDir))
+        if (!id.startsWith('.') && (await meta({ server, game: id })).name === name)
+            return { game: id, name, seats: HEROES.slice(0, places).map((hero) => ({ game: name, hero: hero.name })) };
+    throw new Error('the game isn\'t there');
 }
 
-async function join({ server, token }) {
+async function join({ server, seat, isNew = false }) {
     const client = await Client.open(server.url);
-    client.send({ type: 'join', token, client: 'terminal' });
+    client.send({ type: 'join', ...seat, ...(isNew ? { hero: undefined } : {}), client: 'terminal' });
     await client.message('hello');
     return client;
 }
@@ -102,14 +103,14 @@ async function settle(clients) {
 }
 
 async function begin({ server, places = 2, ...more }) {
-    const { game, tokens } = await create({ server, places, ...more });
+    const { game, seats } = await create({ server, places, ...more });
     const clients = [];
-    for (const [i, token] of tokens.entries()) {
-        clients.push(await join({ server, token }));
+    for (const [i, seat] of seats.entries()) {
+        clients.push(await join({ server, seat, isNew: true }));
         clients[i].send({ type: 'hero', options: OPTIONS, ...HEROES[i] });
     }
     await settle(clients);
-    return { game, tokens, clients };
+    return { game, seats, clients };
 }
 
 // the heroes search until some turn
@@ -143,8 +144,8 @@ async function saveTogether({ clients }) {
     assert.equal((await clients[0].closed).reason, 'saved');
 }
 
-const joinAll = ({ server, tokens }) =>
-    Promise.all(tokens.map((token) => join({ server, token })));
+const joinAll = ({ server, seats }) =>
+    Promise.all(seats.map((seat) => join({ server, seat })));
 
 async function closeAll(clients) {
     await Promise.all(clients.filter(Boolean).map((client) => client.close()));
@@ -153,7 +154,7 @@ async function closeAll(clients) {
 describe('stopping and going on', LIMITS, () => {
     test('all agree to stop, and the game goes on when all are back', async () => {
         const server = await serve();
-        const { game, tokens, clients } = await begin({ server });
+        const { game, seats, clients } = await begin({ server });
         await playUntil({ clients, until: 8 });
         await command({ clients, place: 0, keys: 'S' });
         assert.deepEqual((await lobbyIs(clients[1], (m) => m.proposal, 'a proposal')).proposal,
@@ -165,13 +166,13 @@ describe('stopping and going on', LIMITS, () => {
         assert.equal(data.state, 'saved');
         assert.deepEqual(data.saved.fates, [null, null]);
 
-        const alice = await join({ server, token: tokens[0] });
+        const alice = await join({ server, seat: seats[0] });
         const waiting = await lobbyIs(alice, (m) => m.state === 'gathering', 'gathering');
         assert.deepEqual(waiting.places.map((p) => p.isConnected), [true, false]);
         assert.equal(waiting.start.isAllowed, false, 'one of two is not more than half');
         assert.match(await alice.refused({ type: 'hero', ...HEROES[2] }), /already started/);
         assert.match(await alice.refused({ type: 'vote', on: 'save', yes: true }), /nothing to vote/);
-        const bob = await join({ server, token: tokens[1] });
+        const bob = await join({ server, seat: seats[1] });
         await settle([alice, bob]);
         assert.ok(Math.abs(turn(alice) - before) <= 1, `${turn(alice)} ${before}`);
         assert.match(alice.text(), /Alice/);
@@ -182,20 +183,20 @@ describe('stopping and going on', LIMITS, () => {
 
     test('a game that is stopped before the first turn starts again when all are back', async () => {
         const first = await serve();
-        const { game, tokens } = await create({ server: first, places: 2 });
-        const choose = async (token, i) => {
-            const client = await join({ server: first, token });
+        const { game, seats } = await create({ server: first, places: 2 });
+        const choose = async (seat, i) => {
+            const client = await join({ server: first, seat, isNew: true });
             client.send({ type: 'hero', options: '!tutorial,pettype:none,time', ...HEROES[i] });
             return client;
         };
-        const clients = [await choose(tokens[0], 0), await choose(tokens[1], 1)];
+        const clients = [await choose(seats[0], 0), await choose(seats[1], 1)];
         await clients[0].screen(/Book of Odin/);
         await stop(first);
         assert.equal((await meta({ server: first, game })).state, 'gathering');
         const second = await serve({ gamesDir: first.gamesDir });
-        const again = [await join({ server: second, token: tokens[1] })];
+        const again = [await join({ server: second, seat: seats[1] })];
         await lobbyIs(again[0], (m) => m.state === 'gathering' && m.places[0].hero.name === 'Alice', 'the lobby');
-        again.unshift(await join({ server: second, token: tokens[0] }));
+        again.unshift(await join({ server: second, seat: seats[0] }));
         await again[0].screen(/Book of Odin/);
         await settle(again);
         assert.match(again[1].text(), /Bob/);
@@ -217,10 +218,10 @@ describe('stopping and going on', LIMITS, () => {
 
     test('most of the players can go on, and the others join later', async () => {
         const server = await serve();
-        const { tokens, clients } = await begin({ server, places: 3 });
+        const { seats, clients } = await begin({ server, places: 3 });
         await playUntil({ clients, until: 5 });
         await saveTogether({ clients });
-        const [alice, bob] = await joinAll({ server, tokens: tokens.slice(0, 2) });
+        const [alice, bob] = await joinAll({ server, seats: seats.slice(0, 2) });
         await lobbyIs(alice, (m) => m.start?.isAllowed, 'a vote');
         alice.send({ type: 'vote', on: 'start', yes: true });
         assert.deepEqual((await lobbyIs(bob, (m) => m.start?.yes.length, 'the vote')).start.yes, [0]);
@@ -233,7 +234,7 @@ describe('stopping and going on', LIMITS, () => {
         await playUntil({ clients: both, until: turn(alice) + 10 });
         assert.equal((await fs.readdir(server.gamesDir)).length, 2);
 
-        const carol = await join({ server, token: tokens[2] });
+        const carol = await join({ server, seat: seats[2] });
         const all = [alice, bob, carol];
         await alice.until(() => {
             // the hero returns at the start of a round
@@ -256,7 +257,7 @@ describe('stopping and going on', LIMITS, () => {
         ];
         await saveTogether(first);
         await saveTogether(second);
-        const alice = await join({ server, token: first.tokens[0] });
+        const alice = await join({ server, seat: first.seats[0] });
         assert.equal((await lobbyIs(alice, (m) => m.start, 'a lobby')).start.isAllowed, false);
         alice.send({ type: 'vote', on: 'start', yes: true });
         await alice.quiet();
@@ -270,8 +271,8 @@ describe('stopping and going on', LIMITS, () => {
         } });
 
         const later = await serve({ gamesDir: server.gamesDir });
-        for (const { tokens } of [first, second]) {
-            const bob = await join({ server: later, token: tokens[1] });
+        for (const { seats } of [first, second]) {
+            const bob = await join({ server: later, seat: seats[1] });
             await lobbyIs(bob, (m) => m.start?.isAllowed, 'a vote');
             bob.send({ type: 'vote', on: 'start', yes: true });
             await playUntil({ clients: [null, bob], until: 6 });
@@ -283,7 +284,7 @@ describe('stopping and going on', LIMITS, () => {
 
     test('the last one leaves while others are set aside', async () => {
         const server = await serve({ graceMs: 50 });
-        const { game, tokens, clients } = await begin({ server });
+        const { game, seats, clients } = await begin({ server });
         await clients[1].close();
         const alone = [clients[0], null];
         await lobbyIs(clients[0], (m) => !m.places[1].isConnected, 'Bob has gone');
@@ -297,7 +298,7 @@ describe('stopping and going on', LIMITS, () => {
         assert.equal((await clients[0].message('ended')).how, 'quit');
         await clients[0].closed;
         assert.equal((await meta({ server, game })).state, 'saved');
-        const bob = await join({ server, token: tokens[1] });
+        const bob = await join({ server, seat: seats[1] });
         await settle([null, bob]);
         await playUntil({ clients: [null, bob], until: turn(bob) + 3 });
         await bob.close();
@@ -306,20 +307,20 @@ describe('stopping and going on', LIMITS, () => {
 
     test('the settings of a game', async () => {
         const server = await serve();
-        const client = await Client.open(server.url);
-        const refused = (more) => client.refused({ type: 'create', password: PASSWORD, ...more });
+        const refused = async (settings) => (await request(server.url, {
+            action: 'create', game: 'x', players: 1, settings,
+        })).body.error;
         for (const restart of ['toString', '', 7, null])
             assert.match(await refused({ restart }), /no such rule/);
         for (const actionSeconds of [-1, 1.5, '5', 1e9])
             assert.match(await refused({ actionSeconds }), /time for an action/);
-        await client.close();
     });
 });
 
 describe('players who aren\'t there', LIMITS, () => {
     test('a hero without a player is played, set aside, and returns', async () => {
         const server = await serve({ graceMs: 50 });
-        const { tokens, clients } = await begin({ server });
+        const { seats, clients } = await begin({ server });
         await clients[1].close();
         const alone = [clients[0], null];
         await lobbyIs(clients[0], (m) => !m.places[1].isConnected, 'Bob has gone');
@@ -329,7 +330,7 @@ describe('players who aren\'t there', LIMITS, () => {
         assert.equal(lobby(clients[0]).places[1].isAside, false, 'too early');
         await playUntil({ clients: alone, until: from + 25 });
         await lobbyIs(clients[0], (m) => m.places[1].isAside, 'Bob is set aside');
-        const bob = await join({ server, token: tokens[1] });
+        const bob = await join({ server, seat: seats[1] });
         assert.match(bob.text() + await bob.screen(/Bob/), /Bob/);
         clients[0].type('s');
         await lobbyIs(clients[0], (m) => !m.places[1].isAside, 'Bob is back');
@@ -339,11 +340,11 @@ describe('players who aren\'t there', LIMITS, () => {
 
     test('a client that has vanished without a word is noticed', async () => {
         const server = await serve({ pingMs: 300, graceMs: 100 });
-        const { tokens, clients } = await begin({ server });
+        const { seats, clients } = await begin({ server });
         await clients[1].close();
         // it receives, but answers no ping, like a computer without a network
         const silent = await Client.open(server.url, { autoPong: false });
-        silent.send({ type: 'join', token: tokens[1], client: 'terminal' });
+        silent.send({ type: 'join', ...seats[1], client: 'terminal' });
         await lobbyIs(clients[0], (m) => m.places[1].isConnected, 'the other is back');
         assert.equal((await silent.closed).code, 1006);
         await lobbyIs(clients[0], (m) => !m.places[1].isConnected, 'the other has gone');
@@ -383,8 +384,9 @@ describe('players who aren\'t there', LIMITS, () => {
 
     test('a game starts early, with a hero whose player has gone', async () => {
         const server = await serve();
-        const { tokens } = await create({ server, places: 3 });
-        const [alice, bob] = await joinAll({ server, tokens: tokens.slice(0, 2) });
+        const { seats } = await create({ server, places: 3 });
+        const alice = await join({ server, seat: seats[0], isNew: true });
+        const bob = await join({ server, seat: seats[1], isNew: true });
         bob.send({ type: 'hero', options: OPTIONS, ...HEROES[1] });
         await lobbyIs(alice, (m) => m.places[1].hero, 'Bob has chosen');
         await bob.close();
@@ -394,9 +396,9 @@ describe('players who aren\'t there', LIMITS, () => {
         await lobbyIs(alice, (m) => m.state === 'running', 'the game');
         await settle([alice, null]);
         assert.equal(lobby(alice).places[1].isAside, true);
-        const back = await join({ server, token: tokens[1] });
+        const back = await join({ server, seat: seats[1] });
         const late = await Client.open(server.url);
-        assert.match(await late.refused({ type: 'join', token: tokens[2], client: 'terminal' }), /no game/);
+        assert.match(await late.refused({ type: 'join', game: seats[2].game, client: 'terminal' }), /has started/);
         alice.type('s');
         await back.screen(/T:\d/);
         await settle([alice, back]);
@@ -404,12 +406,54 @@ describe('players who aren\'t there', LIMITS, () => {
         assert.deepEqual(server.log, []);
     });
 
+    test('a player without a hero holds a place only while connected', async () => {
+        const server = await serve();
+        const { name, seats } = await create({ server, places: 2 });
+        const alice = await join({ server, seat: seats[0], isNew: true });
+        const guest = await join({ server, seat: seats[1], isNew: true });
+        const late = await Client.open(server.url);
+        const enter = { type: 'join', game: name, client: 'terminal' };
+        assert.match(await late.refused(enter), /is full/);
+        await guest.close();
+        await lobbyIs(alice, (m) => !m.places[1].isConnected, 'the guest has gone');
+        late.send(enter);
+        assert.equal((await late.message('hello')).place, 1);
+        late.send({ type: 'hero', options: OPTIONS, ...HEROES[1] });
+        await lobbyIs(alice, (m) => m.places[1].hero, 'a hero');
+        await late.close();             // but a hero keeps the place
+        await lobbyIs(alice, (m) => !m.places[1].isConnected, 'the second has gone');
+        await alice.close();
+        const third = await join({ server, seat: seats[0], isNew: true });
+        third.send({ type: 'hero', options: OPTIONS, ...HEROES[2] });
+        await lobbyIs(third, (m) => m.places[0].hero, 'a hero');
+        assert.match((await request(server.url, { action: 'join', game: name, players: 2 })).body.error, /is full/);
+        await third.close();
+        await stop(server);
+        assert.deepEqual(server.log, []);
+    });
+
+    test('a name is free after a week, unless there is a saved game', async () => {
+        const server = await serve();
+        const weekAgo = new Date(Date.now() - 8 * DAY_MS).toISOString();
+        const [unused, saved] = [await create({ server, places: 2 }), await begin({ server })];
+        await saveTogether(saved);
+        const again = (at, on = server) => request(on.url, { action: 'create', game: at.seats[0].game, players: 1 });
+        assert.equal((await again(unused)).status, 409);
+        await stop(server);
+        for (const { game } of [unused, saved])
+            await changeMeta({ server, game, change(data) { data.usedAt = weekAgo; data.created = weekAgo; } });
+        const later = await serve({ gamesDir: server.gamesDir });
+        assert.equal((await again(unused, later)).status, 200);
+        assert.equal((await again(saved, later)).status, 409);
+        await stop(later);
+    });
+
     test('a game that was never started is removed after a week', async () => {
         const server = await serve();
         const [old, recent] = [await create({ server, places: 2 }), await create({ server, places: 2 })];
         await stop(server);
         await changeMeta({ server, ...old, change(data) {
-            data.seen = new Date(Date.now() - 8 * DAY_MS).toISOString();
+            data.usedAt = new Date(Date.now() - 8 * DAY_MS).toISOString();
         } });
         const later = await serve({ gamesDir: server.gamesDir });
         assert.deepEqual((await fs.readdir(server.gamesDir)).sort(), ['.engines', recent.game].sort());
@@ -449,7 +493,7 @@ describe('crashes', LIMITS, () => {
 
     test('after a crash of everything too', async () => {
         const server = await serve();
-        const { game, tokens, clients, saved } = await longGame({ server });
+        const { game, seats, clients, saved } = await longGame({ server });
         // what a power cut leaves: a copy of the games in this moment
         const gamesDir = path.join(topDir, 'after-power-cut');
         await fs.cp(server.gamesDir, gamesDir, {
@@ -462,7 +506,7 @@ describe('crashes', LIMITS, () => {
             data.places[1].fate = 'died';       // after the last save
         } });
         const later = await serve({ gamesDir });
-        const back = await joinAll({ server: later, tokens });
+        const back = await joinAll({ server: later, seats });
         await settle(back);
         assert.ok(turn(back[0]) >= saved && turn(back[0]) <= saved + 1);
         assert.equal(lobby(back[1]).places[1].fate, null);
@@ -473,7 +517,7 @@ describe('crashes', LIMITS, () => {
 
     test('a saved game keeps its engine', async () => {
         const server = await serve();
-        const { game, tokens, clients } = await begin({ server });
+        const { game, seats, clients } = await begin({ server });
         await saveTogether({ clients });
         await stop(server);
         // another build: the same program with something at its end
@@ -484,9 +528,10 @@ describe('crashes', LIMITS, () => {
         const builds = path.join(server.gamesDir, '.engines');
         const used = async (id) => (await fs.readlink(path.join(server.gamesDir, id, 'nethack'))).split('/').at(-2);
         assert.equal((await fs.readdir(builds)).length, 2);
-        const another = await create({ server: later, places: 1 });
+        const another = await begin({ server: later, places: 1 });
         assert.notEqual(await used(another.game), await used(game));
-        const back = await joinAll({ server: later, tokens });
+        await closeAll(another.clients);
+        const back = await joinAll({ server: later, seats });
         await settle(back);
         for (const client of back) {
             await client.until(() => whose(client) === back.indexOf(client), 'their turn');

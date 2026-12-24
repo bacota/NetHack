@@ -11,41 +11,66 @@
 <body>
 <p id="problem" class="error" role="alert" hidden></p>
 
-<main id="create" class="page" hidden>
-  <h1>New game</h1>
-  <form id="create-form" autocomplete="off">
+<p id="waiting" class="notice" role="status" hidden></p>
+<p id="return" class="notice" role="alert" hidden>
+  <span id="return-text"></span>
+  <button id="return-button" type="button">Rejoin</button>
+</p>
+
+<main id="landing" class="page" hidden>
+  <h1>NetHack for several players</h1>
+  <form id="play-form" autocomplete="off">
+    <fieldset class="actions">
+      <legend>What do you want to do?</legend>
+      <label><input type="radio" name="action" value="create" checked> Create a game</label>
+      <label><input type="radio" name="action" value="join"> Join a new game</label>
+      <label><input type="radio" name="action" value="rejoin"> Rejoin a game</label>
+    </fieldset>
     <p>
-      <label for="password">Password for creating games</label>
-      <input id="password" type="password" required>
+      <label for="game-name">Name of the game</label>
+      <input id="game-name" required maxlength="30" spellcheck="false"
+        pattern=" *[A-Za-z0-9_\-]+( +[A-Za-z0-9_\-]+)* *"
+        title="letters, digits, spaces, - and _">
+      <span class="hint">letters, digits, spaces, - and _; at most 30</span>
     </p>
-    <p>
-      <label for="places-wanted">Players</label>
-      <input id="places-wanted" type="number" min="1" max="6" value="1" required>
+    <p id="own-hero-line" hidden>
+      <label for="own-hero">Name of your hero</label>
+      <input id="own-hero" maxlength="31" pattern="[A-Za-z0-9]+" spellcheck="false">
     </p>
-    <p>
-      <label for="restart">When the game has been saved, it goes on</label>
-      <select id="restart">
-        <option value="everyone">when everyone is back</option>
-        <option value="majority" selected>when more than half are back, if they
-          agree</option>
-        <option value="anyone">when anyone is back, if they agree</option>
-      </select>
-    </p>
-    <p>
-      <label for="action-seconds">Seconds for an action</label>
-      <input id="action-seconds" type="number" min="0" value="0" required>
-      <span class="hint">after that, the hero passes turns until the player
-        presses a key; 0 for no limit</span>
-    </p>
-    <p><button type="submit">Create</button></p>
+    <div id="create-lines">
+      <p>
+        <label for="players">Players</label>
+        <input id="players" type="number" min="1" max="6" value="1" required>
+      </p>
+      <details>
+        <summary>More settings</summary>
+        <p>
+          <label for="restart">When the game has been saved, it goes on</label>
+          <select id="restart">
+            <option value="everyone">when everyone is back</option>
+            <option value="majority" selected>when more than half are back, if they
+              agree</option>
+            <option value="anyone">when anyone is back, if they agree</option>
+          </select>
+        </p>
+        <p>
+          <label for="action-seconds">Seconds for an action</label>
+          <input id="action-seconds" type="number" min="0" value="0" required>
+          <span class="hint">after that, the hero passes turns until the player
+            presses a key; 0 for no limit</span>
+        </p>
+      </details>
+    </div>
+    <p><button type="submit">Go</button></p>
+    <p class="hint">There are no passwords yet: anybody who knows the names of a
+      game and of a hero can play that hero.</p>
   </form>
 </main>
 
 <main id="lobby" class="page" hidden>
   <h1 id="lobby-title">Your hero</h1>
   <p id="saved-hint" hidden></p>
-  <p class="hint">The address of this page is your key to the game: keep it
-    to come back later, and don't show it to anyone else.</p>
+  <p id="game-hint" class="hint"></p>
   <form id="hero-form" autocomplete="off">
     <p>
       <label for="name">Name</label>
@@ -77,10 +102,10 @@
     <span id="start-votes" class="hint"></span>
   </p>
   <section id="invite" hidden>
-    <h2>Links for the other players</h2>
-    <p class="hint">Give one to each of them. Whoever has a link plays that
-      hero.</p>
-    <ol id="links"></ol>
+    <h2>Inviting the others</h2>
+    <p><label for="link">Link to this game</label> <input id="link" readonly></p>
+    <p class="hint">It fills in the name of the game. To come back later, choose
+      "Rejoin a game", and give the names of the game and of your hero.</p>
   </section>
   <section class="notes">
     <h2>Notes</h2>
@@ -111,6 +136,7 @@
     <summary>How the adventure went</summary>
     <pre id="log-text"></pre>
   </details>
+  <p id="over" hidden><a href="./">Start page</a></p>
 </div>
 
 <noscript>This game needs JavaScript.</noscript>

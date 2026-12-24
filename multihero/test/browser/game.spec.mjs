@@ -7,24 +7,16 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { startServer } from '../../server/host.mjs';
 import { buildEngine } from '../lib/build.mjs';
-import { Client } from '../lib/client.mjs';
+import { createGame } from '../lib/client.mjs';
 
 let server;
 let gamesDir;
-
-async function createGame() {
-    const client = await Client.open(server.url);
-    client.send({ type: 'create', password: 'xyzzy', places: 1 });
-    const { tokens } = await client.message('created');
-    await client.close();
-    return { url: server.url, tokens };
-}
 
 test.beforeAll(async () => {
     const engine = await buildEngine({ name: 'current' });
     gamesDir = await mkdtemp(path.join(os.tmpdir(), 'nhbrowser-'));
     server = await startServer({
-        port: 0, engineDir: path.join(engine, 'playground'), gamesDir, password: 'xyzzy',
+        port: 0, engineDir: path.join(engine, 'playground'), gamesDir,
         engineEnv: { NH_TESTSEED: '3' },
     });
 });
@@ -56,14 +48,33 @@ async function skipMore(page) {
     }, { intervals: [200] }).toBe(true);
 }
 
+// fill in the landing page
+async function submit({ page, action, game, players, hero }) {
+    await page.getByLabel(action, { exact: true }).check();
+    await page.getByLabel('Name of the game').fill(game);
+    if (players)
+        await page.getByLabel('Players').fill(String(players));
+    if (hero)
+        await page.getByLabel('Name of your hero').fill(hero);
+    await page.getByRole('button', { name: 'Go' }).click();
+}
+const CREATE = 'Create a game';
+const JOIN = 'Join a new game';
+const REJOIN = 'Rejoin a game';
+
 test('create a game, play it, and come back', async ({ page }) => {
     const problems = watch(page);
     await page.goto(server.url);
-    await page.getByLabel('Password').fill('plugh');
-    await page.getByRole('button', { name: 'Create' }).click();
-    await expect(page.getByRole('alert')).toHaveText(/password is wrong/);
-    await page.getByLabel('Password').fill('xyzzy');
-    await page.getByRole('button', { name: 'Create' }).click();
+    await expect(page.getByLabel('Name of your hero')).toBeHidden();
+    await page.screenshot({ path: test.info().outputPath('landing.png') });
+    await submit({ page, action: REJOIN, game: 'nothing', hero: 'Alice' });
+    await expect(page.getByRole('alert')).toHaveText('There is no game called "nothing".');
+    await expect(page.getByLabel('Players')).toBeHidden();
+    // the browser reports the refusal by itself
+    expect(problems.splice(0)).toEqual([expect.stringContaining('404')]);
+    await submit({ page, action: CREATE, game: ' Friday   night', players: 1 });
+    await expect(page.getByText('The game "Friday night" is for 1 player.')).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('#join/Friday%20night');
 
     await page.getByLabel('Name', { exact: true }).fill('Alice');
     await page.getByLabel('Role').selectOption('Samurai');
@@ -74,7 +85,7 @@ test('create a game, play it, and come back', async ({ page }) => {
     await page.getByRole('button', { name: 'Play' }).click();
 
     await shows(page, /Alice the Hatamoto/);
-    await expect(page.getByRole('status')).toHaveText('Your turn');
+    await expect(page.locator('#status')).toHaveText('Your turn');
     await skipMore(page);
     await shows(page, /[│─┌┐└┘]/);     // line drawing
     await page.keyboard.type('5s');
@@ -93,6 +104,7 @@ test('create a game, play it, and come back', async ({ page }) => {
 
     await page.keyboard.type('i');
     await shows(page, /Weapons/);
+    expect(new URL(page.url()).hash).toBe('#rejoin/Friday%20night/Alice');
     const inventory = await screen(page);
     await page.reload();
     await shows(page, /Weapons/);
@@ -100,8 +112,17 @@ test('create a game, play it, and come back', async ({ page }) => {
     await page.keyboard.press('Escape');
 
     await page.keyboard.type('Sy');
-    await expect(page.getByRole('status')).toHaveText(/The game is saved/);
-    await page.reload();
+    await expect(page.locator('#status')).toHaveText(/The game is saved/);
+    await expect(page.getByText('with the game "Friday night" and the hero Alice.')).toBeVisible();
+    await page.getByRole('button', { name: 'Rejoin' }).click();
+    await skipMore(page);
+    await page.keyboard.type('Sy');
+    await expect(page.locator('#status')).toHaveText(/The game is saved/);
+    // opening the address again only fills in the form
+    await page.goto('about:blank');
+    await page.goto(`${server.url}/#rejoin/Friday%20night/Alice`);
+    await expect(page.getByLabel('Name of your hero')).toHaveValue('Alice');
+    await page.getByRole('button', { name: 'Go' }).click();
     await skipMore(page);
     await shows(page, /Alice the Hatamoto/);
     await page.screenshot({ path: test.info().outputPath('game.png') });
@@ -120,8 +141,9 @@ test('a page whose connection has died without a word connects again', async ({ 
         upstream.onMessage(pass(ws));
         upstream.onClose((code, reason) => { if (!(isFirst && isDead)) ws.close({ code, reason }); });
     });
-    const { url, tokens } = await createGame();
-    await page.goto(`${url}/#${tokens[0]}`);
+    const game = await createGame({ url: server.url });
+    await page.goto(server.url);
+    await submit({ page, action: JOIN, game });
     await page.getByLabel('Name', { exact: true }).fill('Dora');
     await page.getByLabel('Role').selectOption('Samurai');
     await page.getByLabel('NetHack options').fill('!legacy,!tutorial,!tips,!autopickup,pettype:none,time');
@@ -137,12 +159,12 @@ test('a page whose connection has died without a word connects again', async ({ 
     isDead = true;
     await comeBack();
     await expect.poll(() => connections, { timeout: 8000 }).toBe(2);
-    await expect(page.getByRole('alert')).toBeHidden();
+    await expect(page.locator('#problem')).toBeHidden();
     await shows(page, /Dora the Hatamoto/);
     await page.keyboard.type('5s');
     await shows(page, /T:([3-9]|\d\d)/);
     // and the end of the old one, which the server replaced, does nothing
-    await expect(page.getByRole('status')).toHaveText('Your turn');
+    await expect(page.locator('#status')).toHaveText('Your turn');
     expect(connections).toBe(2);
     expect(problems).toEqual([]);
 });
@@ -155,10 +177,9 @@ test('two players in one game', async ({ browser }) => {
     const [alice, bob] = pages;
     const problems = pages.map(watch);
     await alice.goto(server.url);
-    await alice.getByLabel('Password').fill('xyzzy');
-    await alice.getByLabel('Players').fill('2');
-    await alice.getByRole('button', { name: 'Create' }).click();
-    const link = await alice.getByLabel('Link for player 2').inputValue();
+    await submit({ page: alice, action: CREATE, game: 'two', players: 2 });
+    await expect(alice.getByText('and 1 place is free')).toBeVisible();
+    const link = await alice.getByLabel('Link to this game').inputValue();
     await alice.getByLabel('Name', { exact: true }).fill('Alice');
     await alice.getByLabel('Role').selectOption('Valkyrie');
     await alice.getByLabel('NetHack options').fill(OPTIONS);
@@ -166,7 +187,10 @@ test('two players in one game', async ({ browser }) => {
     await expect(alice.getByText('The game starts when every player')).toBeVisible();
 
     await bob.goto(link);
+    await expect(bob.getByLabel(JOIN)).toBeChecked();
+    await bob.getByRole('button', { name: 'Go' }).click();
     await expect(bob.getByText('Player 1: Alice Valkyrie')).toBeVisible();
+    await expect(alice.getByLabel('Link to this game')).toBeHidden();
     await expect(bob.getByRole('button', { name: 'Start without' })).toBeHidden();
     await bob.getByLabel('Name', { exact: true }).fill('Bob');
     await bob.getByLabel('Role').selectOption('Wizard');
@@ -186,11 +210,11 @@ test('two players in one game', async ({ browser }) => {
     for (const page of pages)
         expect((await screen(page)).split('@').length - 1).toBe(2);
 
-    await expect(alice.getByRole('status')).toHaveText('Your turn');
-    await expect(bob.getByRole('status')).toHaveText('Waiting for Alice');
+    await expect(alice.locator('#status')).toHaveText('Your turn');
+    await expect(bob.locator('#status')).toHaveText('Waiting for Alice');
     await alice.keyboard.type('s');
-    await expect(bob.getByRole('status')).toHaveText('Your turn');
-    await expect(alice.getByRole('status')).toHaveText('Waiting for Bob');
+    await expect(bob.locator('#status')).toHaveText('Your turn');
+    await expect(alice.locator('#status')).toHaveText('Waiting for Bob');
     await bob.screenshot({ path: test.info().outputPath('bob.png') });
     expect(problems).toEqual([[], []]);
 });
@@ -202,13 +226,13 @@ test('save with two players, and one goes on alone', async ({ browser }) => {
     const [alice, bob] = pages;
     const problems = pages.map(watch);
     await alice.goto(server.url);
-    await alice.getByLabel('Password').fill('xyzzy');
-    await alice.getByLabel('Players').fill('2');
+    await alice.getByText('More settings').click();
     await alice.getByLabel('When the game has been saved').selectOption('anyone');
     await alice.getByLabel('Seconds for an action').fill('600');
-    await alice.getByRole('button', { name: 'Create' }).click();
-    const link = await alice.getByLabel('Link for player 2').inputValue();
-    await bob.goto(link);
+    await submit({ page: alice, action: CREATE, game: 'alone', players: 2 });
+    await expect(alice.getByLabel('Name', { exact: true })).toBeVisible();
+    await bob.goto(server.url);
+    await submit({ page: bob, action: JOIN, game: 'Alone' });
     for (const [page, name] of [[alice, 'Alice'], [bob, 'Bob']]) {
         await page.getByLabel('Name', { exact: true }).fill(name);
         await page.getByLabel('Role').selectOption('Valkyrie');
@@ -226,7 +250,7 @@ test('save with two players, and one goes on alone', async ({ browser }) => {
     await arrive(pages);
 
     // one suggests it, the other plays on; then they agree
-    await expect(alice.getByRole('status')).toHaveText('Your turn');
+    await expect(alice.locator('#status')).toHaveText('Your turn');
     await alice.keyboard.type('Sy');
     await expect(bob.getByText('Alice suggests')).toBeVisible();
     await expect(alice.getByText('You suggest')).toBeVisible();
@@ -239,15 +263,15 @@ test('save with two players, and one goes on alone', async ({ browser }) => {
     await bob.screenshot({ path: test.info().outputPath('vote.png') });
     await bob.getByRole('button', { name: 'Play on' }).click();
     await expect(alice.getByText('You suggest')).toBeHidden();
-    await expect(alice.getByRole('status')).toHaveText('Your turn');
+    await expect(alice.locator('#status')).toHaveText('Your turn');
     await alice.keyboard.type('Sy');
     await bob.getByRole('button', { name: 'Save and stop' }).click();
     for (const page of pages)
-        await expect(page.getByRole('status')).toHaveText(/The game is saved/);
+        await expect(page.locator('#status')).toHaveText(/The game is saved/);
     await bob.close();
 
     // the waiting room
-    await alice.reload();
+    await alice.getByRole('button', { name: 'Rejoin' }).click();
     await expect(alice.getByRole('heading', { name: 'Saved game' })).toBeVisible();
     await expect(alice.getByText(/The game was saved in turn \d+/)).toBeVisible();
     await alice.screenshot({ path: test.info().outputPath('waiting.png') });
@@ -261,7 +285,8 @@ test('save with two players, and one goes on alone', async ({ browser }) => {
     // the other one comes back
     const again = await (await browser.newContext()).newPage();
     problems.push(watch(again));
-    await again.goto(link);
+    await again.goto(server.url);
+    await submit({ page: again, action: REJOIN, game: 'alone', hero: 'bob' });
     await expect.poll(async () => {
         if (/--More/.test(await screen(again)))
             await again.keyboard.press('Enter');

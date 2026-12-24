@@ -33,7 +33,7 @@ Branch: `multiplayer`, which starts from `NetHack-5.0` and has none of the `nhwe
   (`nhweb/site/term.mjs`). Menus, prompts, status lines and `--More--` are the ones NetHack has now.
 - **WebSocket carries everything after the page has loaded**, between the browser and a small Node.js
   *host* that starts the game processes.
-- **Friends first.** Each hero has a secret link (8.5). Real authentication comes later, behind one
+- **Friends first.** Names are the only keys to a game (8.5). Real authentication comes later, behind one
   function. Until then the server is not for the open internet.
 - **At most 6 heroes** (`MAXHEROES`, a build setting). It can be raised later if six turns out to be
   playable; section 11 says how far that goes without other changes.
@@ -553,8 +553,8 @@ One WebSocket per player. **Text messages are JSON** and the same for every kind
 
 | Direction | Messages |
 |---|---|
-| Server to client | `created` (a link per place), `hello` (game, place, protocol version, engine build), `lobby` (places, heroes, who is connected), `waiting` (whose turn, time left), `vote`, `ended` (with the end-of-game text), `error`, `pong` |
-| Client to server | `create` (password, number of places, settings), `join` (token, kind of client and its version), `hero` (name, role, race, gender, alignment, options), `start`, `vote`, `chat`, `ping` |
+| Server to client | `hello` (name of the game, place, protocol version, engine build), `lobby` (places, heroes, who is connected), `waiting` (whose turn, time left), `vote`, `ended` (with the end-of-game text), `error`, `pong` |
+| Client to server | `join` (names of the game and, to come back, of the hero; kind of client), `hero` (name, role, race, gender, alignment, options), `start`, `vote`, `chat`, `ping` |
 
 **Binary messages belong to the kind of client** given in `join`. For the terminal they are terminal
 bytes, in both directions. The host answers `error` if it doesn't know the kind, if the game's
@@ -575,18 +575,18 @@ The rest is what `terminal.mjs` does:
 
 ### 8.4 Creating a game
 
-1. The creator opens the new-game page and gives the creation password, the number of places (1 to
-   `MAXHEROES`), and the settings: the time limit per action (8.6) and who must be present for a
-   restart (12.3). The password is set in the server's configuration; without one, nobody can create
-   games. Accounts replace it later.
-2. The host makes the game, in the state *gathering* (12.3), and a token per place (8.5). The
-   creator's page shows the links to pass on. The first place is the creator's own.
-3. Each player opens their link and chooses name, role, race, gender, alignment and, if they like, an
+1. The landing page lets a player create a game, join a new one or rejoin one. To create one, they give
+   its name, the number of places (1 to `MAXHEROES`), and the settings: the time limit per action
+   (8.6) and who must be present for a restart (12.3). The page sends this as `POST /api/play`;
+   `shared/requests.mjs` decides, and makes the game in the state *gathering* (12.3).
+2. The creator then joins it like everybody else, by its name. The first place normally is the
+   creator's, because they come first. A player without a hero has a place only while connected.
+3. Each player chooses name, role, race, gender, alignment and, if they like, an
    options text. Everything but the name can be left to chance. Everybody in the waiting room sees the
    choices, and a player can change theirs until the game starts. Roles may repeat, names may not.
 4. The game starts when every place has a hero and all their players are connected.
 5. The creator can start it earlier, once they have a hero themselves. **Places without a hero are
-   dropped**, and their links stop working. A hero whose player isn't connected is created and set
+   dropped**, and nobody else can join. A hero whose player isn't connected is created and set
    aside at once (9.1), until the player comes.
 
 If everybody leaves, the game goes on waiting. One that hasn't started is deleted when nobody has
@@ -603,11 +603,11 @@ A name is 1 to 31 letters and digits; NetHack would read a `-` as the start of a
 
 ### 8.5 Identity
 
-`identity.mjs` exports one function, `identify(request)`, which returns a player id or nothing.
-Everything else uses only that id. First version: creating a game makes a random 128-bit token per
-place, and the creator passes each player their link. The token goes in the URL fragment and then in
-`join`, so that it stays out of server logs; the server stores only its hash. Whoever has the link
-is the player. A second connection for the same place replaces the first.
+`identity.mjs` exports one function, `identify(message)`, which says for a `join` message which game
+is meant, and which hero if the player comes back. For now it just believes the names. Whoever knows
+the names of a game and a hero is that hero's player; a second connection for the same hero replaces
+the first. Names of games are compared without regard to case or repeated spaces, and are free again
+when the game has ended, or after a week if it has no saved game.
 
 Real authentication later replaces this function and adds a step that ties a hero to an account.
 Encryption is left to a reverse proxy.
@@ -856,8 +856,8 @@ The game is saved and stopped when:
   save and stop" and vote; or
 - the server shuts down.
 
-The host keeps a small `game.json` for each game from its creation: game id, state, settings, engine
-build, turn, and for each place the token hash, kind of client, options, and the hero's name, role,
+The host keeps a small `game.json` for each game from its creation: name, id, state, settings, engine
+build, turn, and for each place the kind of client, options, and the hero's name, role,
 race, gender, alignment, level, and whether they are alive. The lobby can show a game that isn't
 running without starting it.
 
@@ -873,7 +873,7 @@ A game is in one of four states: *running*, *saved*, *gathering* or *ended*.
 A new game starts as *gathering* too (8.4), so that every player's kind of client is known before the
 engine starts. A hero whose player is missing gets the kind they used last. For a saved game:
 
-1. The first player to open their link to a saved game moves it to *gathering*. No engine runs.
+1. The first player to rejoin a saved game moves it to *gathering*. No engine runs.
    Everyone who connects sees who is there and who is missing.
 2. When the players of all living heroes are present, the game starts.
 3. If some are missing, those present can vote to start without them. The vote must be unanimous
@@ -942,9 +942,9 @@ run by `node --test`; the headless terminal gives tests the screen as text.
    malformed messages do no harm; time limit and grace period, also with a hostile monster next to
    the hero; setting aside and coming back; the last present hero dying while the others are set
    aside; every path through 12.3; recovery after `kill -9` of the engine (from the last snapshot)
-   and of the host (from the save the engine then makes); a wrong token. Creating a game: a wrong
-   password, too many places, an impossible combination, a name already taken, starting early with a
-   place empty and with a player away, and the link of a dropped place.
+   and of the host (from the save the engine then makes); names that don't exist. Creating a game:
+   too many places, an impossible combination, a name already taken, starting early with a
+   place empty and with a player away, and joining after that.
 7. **Browser**: one Playwright test with two pages: one creates a game, both choose their heroes and
    play it.
 8. **Different interfaces in one game.** A test-only interface, a copy of `hup_procs` that records
