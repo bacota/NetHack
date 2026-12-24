@@ -246,6 +246,10 @@ const onMessage = {
         showIdle(endsInMs === null || isOver ? '' : `Nobody has made a move for ${minutes(quietMs)}. `
             + `${what} at ${time}. ${howToReturn()}`);
     },
+    trouble({ isTrouble }) {
+        showProblem(isTrouble ? 'The game can\'t be saved at the moment. If this goes on, what has '
+            + 'happened since the last few minutes may be lost.' : '');
+    },
     ended({ state, how, isSaved, reason, idleMs, log = '' }) {
         isOver = true;
         showIdle('');

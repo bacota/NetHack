@@ -175,7 +175,7 @@ slot. Nothing in the table has to change.
 | Key | Content |
 |---|---|
 | `games/<id>/<turn>-<random>` | a saved game; 70 KB at the start (measured), more with every level visited |
-| `engines/<build id>.tar.gz` | an engine build, about 6 MB unpacked once stripped |
+| `engines/<build id>/<file>` | an engine build, about 6 MB once stripped; `complete` is its last object |
 
 - **Upload** after every save that the engine reports (every 100 turns, soon after a change of level,
   and when it stops), one at a time per game; if several are waiting, only the last. Failures are
@@ -194,8 +194,11 @@ multihero/
     requests.mjs       decides on create, join and rejoin from a game's record: section 4.2
     registry.mjs       the records of section 5.1, in DynamoDB
   server/
-    registry-local.mjs the same functions, with files (game.json, as now)
-    saves.mjs          saved games and engine builds: S3, or nothing to do when local
+    store-local.mjs    records, saved games and engine builds, with files (game.json, as now)
+    store-aws.mjs      the same functions, with registry.mjs and S3
+    slot.mjs           the lease of section 5.2
+    container.mjs      the main program on AWS: section 8
+    cloud.mjs          DNS record and ECS service
     idle.mjs           section 4.3, and when the container stops
     host.mjs, game.mjs, identity.mjs, builds.mjs    changed
   lambda/index.mjs
@@ -408,7 +411,7 @@ their explicit request.
    *Tests* with short times: the warning reaches everybody; a key and the button each cancel it; pings
    don't; the page doesn't reconnect after an idle stop but does after others; a waiting room stops;
    before the first turn the heroes are kept.
-3. **DynamoDB and S3.** `registry.mjs`, `saves.mjs`, owner, lease, giving games up.
+3. **DynamoDB and S3.** `registry.mjs`, `store-aws.mjs`, `slot.mjs`, owner, lease, giving games up.
    *Tests* against DynamoDB Local and a small S3 stand-in written for the tests: the same test file for
    both registries; two servers that want the same game a hundred times over, of which exactly one
    gets it; a server that is stopped with SIGSTOP past its lease and then goes on can't save;
@@ -432,8 +435,9 @@ their explicit request.
    `multihero-plan.md`.
 
 In all stages: the whole test suite, including the regression test for games with one hero, passes before
-each commit, and passes quietly. The tests of stages 3 and 4 need Docker; without it they are reported as
-skipped, never as passed.
+each commit, and passes quietly. Some tests of stage 4 need Docker, and those of stage 3 need DynamoDB
+Local (`test/get-dynamodb-local.sh`; Java, no Docker); without them they are reported as skipped, never
+as passed.
 
 ## 14. Left out
 

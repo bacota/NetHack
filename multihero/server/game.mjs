@@ -17,7 +17,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { PlayerError, refuse } from '../shared/errors.mjs';
+import { LostError, refuse } from '../shared/errors.mjs';
 import { isSameHero, isValidHeroName } from '../shared/names.mjs';
 import { checkJoin, checkRejoin, WEEK_MS } from '../shared/requests.mjs';
 import * as terminal from './clients/terminal.mjs';
@@ -79,6 +79,7 @@ export class Game {
     #isExiting = false; // the engine has ended, and the players aren't told yet
     #isClosing = false;
     #isDismissing = false;
+    #isLost = false;    // another server has the game
     #idle;              // no moves for a while
     #graceTimers = [];  // for each place whose player has gone
     #isAside = [];      // for each place: the hero is off the map
@@ -182,13 +183,18 @@ export class Game {
 
     // one after the other, so that the last one stays
     #store() {
+        if (this.#isLost)
+            return Promise.resolve();
         this.#storing = this.#storing.catch(() => {})
             .then(() => this.#server.store.update(this.#meta));
         return this.#storing;
     }
 
     #storeLater() {
-        this.#store().catch((err) => this.#server.log(`game ${this.id}: ${err.stack}`));
+        this.#store().catch((err) => {
+            if (!(err instanceof LostError))    // else abandon() follows
+                this.#server.log(`game ${this.id}: ${err.stack}`);
+        });
     }
 
     // null if there is none
@@ -256,6 +262,8 @@ export class Game {
     async join({ hero, kind, connection }) {
         if (!CLIENT_KINDS.has(kind))
             refuse('This server has no games for that kind of client.');
+        if (this.#isLost)
+            refuse('That game is on another server.', { status: 409, canRetry: true });
         const place = this.#findPlace(hero);
         this.#connections[place]?.close('replaced');
         this.#connections[place] = connection;
@@ -317,7 +325,7 @@ export class Game {
             this.#meta.state = 'saved';
         this.#storeLater();
         this.#sendLobby();
-        if (this.state === 'running' && !this.#meta.places[place].fate)
+        if (this.state === 'running' && !this.#meta.places[place].fate && !this.#isLost)
             this.#graceTimers[place] = setTimeout(() => this.#playWithout(place),
                                                   this.#server.graceMs);
         // those who are left may have agreed already
@@ -389,7 +397,8 @@ export class Game {
     }
 
     async #startIfReady() {
-        if (this.state !== 'gathering' || this.#starting || this.#isClosing || this.#isDismissing)
+        if (this.state !== 'gathering' || this.#starting || this.#isClosing || this.#isDismissing
+            || this.#isLost)
             return;
         if (!this.#meta.saved) {
             if (this.#meta.places.every(({ hero }) => hero) && this.#connections.every((c) => c))
@@ -569,12 +578,15 @@ export class Game {
             isDebug: this.#meta.isDebug,
             isRestored: Boolean(saved),
             env: this.#server.engineEnv,
+            maxMemoryMb: this.#server.maxMemoryMb,
             handlers: {
                 output: (i, data) => this.#screens[i].output(data),
                 control: (message) => this.#control(message),
             },
         });
         this.#engine = engine;
+        if (this.#isLost)
+            engine.kill();
         engine.exited.then((result) => {
             this.#isExiting = true;
             return this.#exited(result);
@@ -657,6 +669,8 @@ export class Game {
         this.#graceTimers.forEach(clearTimeout);
         this.#isAside = [];
         this.#proposal = null;
+        if (this.#isLost)
+            return;
         const isSaved = await this.#saveFile() !== null;
         const isCrash = code !== 0;
         if (isCrash) {
@@ -716,9 +730,29 @@ export class Game {
         }));
     }
 
+    // Another server has the game now: stop at once, and save nothing.  The
+    // pages ask again where to go.
+    abandon() {
+        this.#isLost = true;
+        this.#idle.stop();
+        this.#graceTimers.forEach(clearTimeout);
+        clearTimeout(this.#actionTimer);
+        this.#engine?.kill();
+        for (const connection of [...this.#connections])
+            if (connection) {
+                connection.close('server stopped');
+                this.disconnect({ connection });
+            }
+    }
+
+    // tell the players whether the game can't be kept at the moment
+    setTrouble(isTrouble) {
+        this.#broadcast({ type: 'trouble', isTrouble });
+    }
+
     // when nothing is left to be written
     async stored() {
-        await this.#storing;
+        await this.#storing.catch(() => {});    // that has been reported
     }
 
     // the server stops
@@ -733,7 +767,7 @@ export class Game {
             this.#requestStop('server');
             await engine.exited;
             // #exited() writes the state
-            while (this.state === 'running')
+            while (this.state === 'running' && !this.#isLost)
                 await new Promise((resolve) => setTimeout(resolve, 10));
         }
         for (const connection of [...this.#connections])
@@ -745,6 +779,6 @@ export class Game {
             }
         this.#screens.forEach((screen) => screen.close());
         this.#screens = [];
-        await this.#storing;
+        await this.stored();
     }
 }

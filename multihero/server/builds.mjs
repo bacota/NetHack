@@ -6,9 +6,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const FILES = ['nethack', 'nhdat', 'symbols', 'license', 'sysconf'];
+export const FILES = ['nethack', 'nhdat', 'symbols', 'license', 'sysconf'];
 
-async function buildId(engineDir) {
+export async function buildId(engineDir) {
     const hash = createHash('sha256');
     for (const name of ['nethack', 'nhdat'])
         hash.update(await fs.readFile(path.join(engineDir, name)));

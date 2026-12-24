@@ -86,13 +86,17 @@ directory for the games, and goes on using it for that game after an update.
 | Directory | What is in it |
 |---|---|
 | `client/` | the page: landing page, waiting room, terminal |
-| `server/` | the server: `host.mjs` has the connections, `games.mjs` the games that are open, `game.mjs` one game, `engine.mjs` its NetHack process, `store-local.mjs` what is kept on disk |
-| `shared/` | what the server has in common with the Lambda on AWS (`DEVEL/multihero-aws-plan.md`): who may create, join or rejoin which game |
+| `server/` | the server: `host.mjs` has the connections, `games.mjs` the games that are open, `game.mjs` one game, `engine.mjs` its NetHack process, `store-local.mjs` what is kept on disk. On AWS: `container.mjs` instead of `host.mjs`, `store-aws.mjs` instead of `store-local.mjs`, `slot.mjs` the lease that keeps two containers from running the same game, `cloud.mjs` the address and the end of the container |
+| `shared/` | what the server has in common with the Lambda on AWS (`DEVEL/multihero-aws-plan.md`): who may create, join or rejoin which game; `registry.mjs` is the table on DynamoDB |
 
 ## Tests
 
     npm test                # needs a C compiler; several minutes
     npm run test:browser    # npx playwright install chromium, once
+
+`registry` and `aws` need DynamoDB Local, Amazon's version of the database for
+tests, which runs on Java 21. `test/get-dynamodb-local.sh` downloads it, once.
+Without it these tests are reported as skipped.
 
 `NH_TESTTURNS=3000 npm test` plays shorter games in `regression` and `heroes`,
 and `NH_TESTSEEDS` says how many.
@@ -112,4 +116,6 @@ and `NH_TESTSEEDS` says how many.
 | `shared` | genocide, and who killed what |
 | `saving` | saving and going on, fuzzed and by script; a game that is restored and saved again is the same |
 | `several` | the server with several players: votes, absent players, time limits, crashes |
+| `registry` | the records of games, in files and in DynamoDB; owners, leases, and what the Lambda sees |
+| `aws` | games that move from one container to the next, uploads that fail, containers that die or lose their games, with a stand-in for S3 |
 | `browser/` | the client in Chromium |

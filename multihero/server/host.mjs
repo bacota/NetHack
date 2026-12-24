@@ -12,11 +12,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { WebSocketServer } from 'ws';
-import { removeUnusedBuilds, storeBuild } from './builds.mjs';
-import { PlayerError, refuse } from '../shared/errors.mjs';
+import { LostError, PlayerError, refuse } from '../shared/errors.mjs';
 import { MAX_PLAYERS, play } from '../shared/requests.mjs';
+import { removeUnusedBuilds, storeBuild } from './builds.mjs';
 import { Games } from './games.mjs';
 import { identify } from './identity.mjs';
+import { IdleTimer } from './idle.mjs';
 import { loadRoles } from './roles.mjs';
 import { LocalStore } from './store-local.mjs';
 
@@ -98,6 +99,11 @@ function sendJson({ res, status, body }) {
 //   idleMs     how long a game goes on without a move; 0 for ever
 //   idleWarningMs  how long before the end the players are told
 //   pingMs     how often to check that a client is still there
+//   lingerMs   how long after the last game has stopped onQuiet() is called;
+//              null for never
+//   maxGames, maxMemoryMb  limits for all games and for each engine; 0 for none
+//   store      what keeps the games, if not this computer (store-aws.mjs).
+//              Then the landing page and its requests are elsewhere too.
 //   minActionSeconds  the shortest time limit for an action
 //   canDebug   allow games in wizard mode, for tests
 //   engineEnv  more environment variables for the engine, for tests
@@ -105,18 +111,29 @@ function sendJson({ res, status, body }) {
 export async function startServer({
     port = 8080, host = '127.0.0.1', engineDir, gamesDir, origins = [],
     graceMs = 120_000, idleMs = 15 * MINUTE_MS, idleWarningMs = 5 * MINUTE_MS, pingMs = PING_MS, minActionSeconds = 10, canDebug = false, engineEnv = {},
+    lingerMs = null, onQuiet = () => {}, maxGames = 0, maxMemoryMb = 0, store: remoteStore = null,
     log = console.error,
 }) {
     const buildsDir = path.join(gamesDir, BUILDS);
     await fs.mkdir(buildsDir, { recursive: true });
     const { engineId, dir: storedDir } = await storeBuild({ engineDir, buildsDir });
-    const store = await LocalStore.open({ gamesDir, log });
+    const store = remoteStore ?? await LocalStore.open({ gamesDir, log });
+    await store.keepBuild({ id: engineId, dir: storedDir });
     // what every game needs
     const context = {
         rules: await loadRoles(storedDir), engineDir: storedDir, engineId, buildsDir, store,
-        engineEnv, graceMs, idleMs, idleWarningMs, log, changed: (game) => games.changed(game),
+        engineEnv, graceMs, idleMs, idleWarningMs, maxGames, maxMemoryMb, log,
+        changed: (game) => games.changed(game),
     };
-    const games = new Games({ gamesDir, server: context });
+    // nobody plays, and nobody waits for others
+    const linger = new IdleTimer({
+        idleMs: lingerMs === null ? 0 : Math.max(1, lingerMs), warningMs: 0,
+        handlers: { warn() {}, calm() {}, end: () => onQuiet() },
+    });
+    const games = new Games({
+        gamesDir, server: context,
+        onChange: () => (games.hasActive ? linger.stop() : linger.start()),
+    });
     if (context.rules.maxHeroes !== MAX_PLAYERS)
         throw new Error(`the engine is for ${context.rules.maxHeroes} heroes, not ${MAX_PLAYERS}`);
     const limits = { minActionSeconds, canDebug };
@@ -143,8 +160,13 @@ export async function startServer({
         }
     }
 
+    let isRefusing = false;
     const server = http.createServer((req, res) => {
-        const isRequest = req.method === 'POST' && req.url === '/api/play';
+        if (req.url === '/health') {
+            sendJson({ res, status: 200, body: {} });
+            return;
+        }
+        const isRequest = !remoteStore && req.method === 'POST' && req.url === '/api/play';
         (isRequest ? answer : serveFile)(req, res).catch((err) => {
             log(`${req.url}: ${err.message}`);
             if (!res.headersSent)
@@ -165,6 +187,10 @@ export async function startServer({
         socket.on('error', () => {});
         if (new URL(req.url, 'http://localhost').pathname !== '/play' || !isAllowedOrigin(req)) {
             socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+            return;
+        }
+        if (isRefusing) {
+            socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
             return;
         }
         sockets.handleUpgrade(req, socket, head, (ws) => serve(ws));
@@ -250,6 +276,8 @@ export async function startServer({
                     await text(message);
                 }
             } catch (err) {
+                if (err instanceof LostError)
+                    return;         // the connection is being closed
                 if (!(err instanceof PlayerError))
                     log(err.stack);
                 connection.send({
@@ -283,11 +311,26 @@ export async function startServer({
         server.once('error', reject);
         server.listen(port, host, resolve);
     });
+    if (!games.hasActive)
+        linger.start();
     return {
         url: `http://${host.includes(':') ? `[${host}]` : host}:${server.address().port}`,
+        // no new connections from now on
+        refuse() {
+            isRefusing = true;
+        },
+        // another server may have the game, or all games: stop without saving
+        abandon(id) {
+            if (id)
+                games.byId(id)?.abandon();
+            else
+                games.abandon();
+        },
+        setTrouble: (id, isTrouble) => games.byId(id)?.setTrouble(isTrouble),
         // saves all games
         async close() {
             clearInterval(cleaner);
+            linger.stop();
             server.close();
             await games.close();
             for (const ws of sockets.clients)

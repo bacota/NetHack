@@ -3,7 +3,7 @@
 // opened when somebody comes.
 
 import path from 'node:path';
-import { PlayerError } from '../shared/errors.mjs';
+import { LostError, PlayerError, refuse } from '../shared/errors.mjs';
 import { Game } from './game.mjs';
 
 export class Games {
@@ -24,11 +24,18 @@ export class Games {
 
     isInUse(key) { return this.#byKey.has(key) || this.#leaving.has(key); }
 
+    // the game with an id, if it is open
+    byId(id) {
+        return [...this.#entries].find(({ game }) => game?.id === id)?.game;
+    }
+
     // Calls visit(game) with the game of that name.  The game stays here
     // until then, and longer if visit() has brought a player.
     async visit({ name, key, visit }) {
         let entry = this.#byKey.get(key);
         if (!entry) {
+            if (this.#server.maxGames && this.#entries.size >= this.#server.maxGames)
+                refuse('The server is full. Try again later.', { status: 503 });
             // two players who come at the same moment get the same game
             entry = { game: null, visitors: 0 };
             entry.promise = this.#open({ name, key }).then((game) => { entry.game = game; });
@@ -48,7 +55,12 @@ export class Games {
     async #open({ name, key }) {
         await this.#leaving.get(key);
         const { store, buildsDir } = this.#server;
-        const record = await store.claim(key);
+        const record = await store.claim(key).catch((err) => {
+            if (!(err instanceof LostError))
+                throw err;
+            throw new PlayerError(`The game "${name}" is on another server.`,
+                                  { status: 409, canRetry: true });
+        });
         if (!record || record.state === 'ended')
             throw new PlayerError(`There is no game called "${name}".`, { status: 404 });
         const dir = path.join(this.#gamesDir, record.id);
@@ -109,6 +121,11 @@ export class Games {
                 this.#server.log(`game "${name}" can't be opened: ${err.stack}`);
             })));
         await Promise.all(this.#leaving.values());
+    }
+
+    abandon() {
+        for (const { game } of this.#entries)
+            game?.abandon();
     }
 
     // saves all games

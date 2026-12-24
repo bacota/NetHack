@@ -1,10 +1,12 @@
 // The server with several players in a game: stopping and going on with a
 // saved game, players who are slow or away, and crashes.
 
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { startServer } from '../server/host.mjs';
 import { buildEngine } from './lib/build.mjs';
@@ -602,11 +604,10 @@ describe('crashes', LIMITS, () => {
     test('after a crash of everything too', async () => {
         const server = await serve();
         const { game, seats, clients, saved } = await longGame({ server });
-        // what a power cut leaves: a copy of the games in this moment
+        // What a power cut leaves: a copy of the games in this moment.  Not
+        // with fs.cp(), which rounds the times of files up.
         const gamesDir = path.join(topDir, 'after-power-cut');
-        await fs.cp(server.gamesDir, gamesDir, {
-            recursive: true, verbatimSymlinks: true, preserveTimestamps: true,
-        });
+        await promisify(execFile)('cp', ['-a', server.gamesDir, gamesDir]);
         await closeAll(clients);
         await stop(server);
         await changeMeta({ server: { gamesDir }, game, change(data) {

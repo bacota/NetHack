@@ -9,4 +9,7 @@ export class PlayerError extends Error {
     }
 }
 
+// another server has the game
+export class LostError extends Error {}
+
 export const refuse = (text, options) => { throw new PlayerError(text, options); };

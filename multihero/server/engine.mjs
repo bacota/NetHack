@@ -42,17 +42,21 @@ export class Engine {
     exited;         // resolves to { code, signal, log }
 
     // handlers: output(hero, data), control(message)
-    static async start({ dir, heroes, isDebug, isRestored, env, handlers }) {
+    // maxMemoryMb: more than that ends the engine; 0 for no limit
+    static async start({ dir, heroes, isDebug, isRestored, env, maxMemoryMb = 0, handlers }) {
         const file = path.join(dir, 'start');
         await fs.writeFile(file, startFile({ heroes, isDebug, isRestored }));
-        return new Engine({ dir, file, heroCount: heroes.length, env, handlers });
+        return new Engine({ dir, file, heroCount: heroes.length, env, maxMemoryMb, handlers });
     }
 
-    constructor({ dir, file, heroCount, env, handlers }) {
+    constructor({ dir, file, heroCount, env, maxMemoryMb, handlers }) {
         this.#handlers = handlers;
         // a session of its own, so that ^C on the server's terminal doesn't
         // reach it: the server asks it to save instead
-        this.#child = spawn(path.join(dir, 'nethack'), [`--server=${file}`], {
+        const program = [path.join(dir, 'nethack'), `--server=${file}`];
+        if (maxMemoryMb)                // it becomes the engine, with the same pid
+            program.unshift('prlimit', `--as=${maxMemoryMb * 1024 * 1024}`);
+        this.#child = spawn(program[0], program.slice(1), {
             cwd: dir,
             detached: true,
             env: { TERM: 'xterm-256color', NETHACKDIR: dir, HOME: dir, PATH: process.env.PATH, ...env },
@@ -106,11 +110,16 @@ export class Engine {
         this.#command(`away ${hero}`);
     }
 
+    // without saving
+    kill() {
+        this.#child.kill('SIGKILL');
+    }
+
     // save the game and exit
     save() {
         if (this.#killer)
             return;
         this.#command('save');
-        this.#killer = setTimeout(() => this.#child.kill('SIGKILL'), SHUTDOWN_MS);
+        this.#killer = setTimeout(() => this.kill(), SHUTDOWN_MS);
     }
 }
