@@ -93,3 +93,21 @@ test('the list of possible heroes', async () => {
         checkChoice(rules, hero);
     }
 });
+
+test('the settings are those of the game\'s directory, not of the build\'s', async () => {
+    const own = await makePlayground(build);
+    try {
+        await fs.rm(path.join(own, 'sysconf'));
+        const file = path.join(own, 'start');
+        await fs.writeFile(file, 'control 3\nhero 4\nname Alice\nrole Valkyrie\nrace human\ngender female\n'
+            + 'align neutral\nsize 24 80\n');
+        const { status, stdout, stderr } = spawnSync(path.join(own, 'nethack'), [`--server=${file}`], {
+            cwd: own, env: { NETHACKDIR: own, HOME: own, TERM: 'xterm-256color', PATH: process.env.PATH },
+            stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], encoding: 'utf8',
+        });
+        assert.equal(status, 1);
+        assert.match(stdout + stderr, /Unable to open SYSCF_FILE/);
+    } finally {
+        await fs.rm(own, { recursive: true, force: true });
+    }
+});

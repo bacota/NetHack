@@ -28,10 +28,21 @@ export class Slot {
 
     // waits until no other container has it
     async take() {
-        const { leaseMs, pollMs } = this.#times;
+        const { leaseMs, giveUpMs, pollMs } = this.#times;
+        let answeredAt = Date.now();
         for (;;) {
             const now = Date.now();
-            if (await this.#registry.takeSlot({ ...this.#owner, leaseMs, now })) {
+            const isMine = await this.#registry.takeSlot({ ...this.#owner, leaseMs, now })
+                .then((result) => {
+                    answeredAt = now;
+                    return result;
+                }, (err) => {
+                    if (now - answeredAt >= giveUpMs)
+                        throw err;
+                    this.#log(`the slot can't be taken: ${err.message}`);
+                    return false;
+                });
+            if (isMine) {
                 this.#renewedAt = now;
                 this.#renewLater();
                 return;

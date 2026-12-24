@@ -240,16 +240,17 @@ for Node.js, with only the AWS SDK that Lambda has already.
 
 ## 8. The container
 
-**Image.** Two stages on the same Debian version, both pinned by digest: the first builds the engine with
-`test/build-engine.sh -p` and strips it, the second has Node.js, the engine and `multihero/server`. The
+**Image.** Stages on the same base, pinned by digest: one builds the engine with
+`test/build-engine.sh -p` and strips it, the last has Node.js, the engine and `multihero/server`. The
 build id is a hash of the engine, so unchanged C code must give the same bytes: built with
-`REPRODUCIBLE_BUILD`, and with the time of the last commit that touched it as `SOURCE_DATE_EPOCH`. The
-image is tested for this.
+`REPRODUCIBLE_BUILD`, with the time of the last commit that touched it as `SOURCE_DATE_EPOCH`, and
+without the linker's build id. Two builds in an unpacked base image gave the same bytes. A newer compiler
+from Debian gives another build; that only costs its space in S3.
 
 **Processes.** `initProcessEnabled` provides an init process that collects orphans. Below it,
 `supervisor.sh` runs Node.js and passes signals on. If Node.js dies, the engines notice and save their
-games; the supervisor waits for that and starts Node.js again with the same container id, so that it
-still owns the games and uploads what was saved. Otherwise the death of Node.js would end the whole
+games; the supervisor starts Node.js again with the same container id, so that it still owns the
+games, waits for the engines and uploads what they have saved. Otherwise the death of Node.js would end the whole
 container at once.
 
 **Start**
@@ -259,7 +260,8 @@ container at once.
    seconds. Wait until Route 53 reports the change as done.
 4. Write `ready`.
 
-If nobody comes, it stops like any idle container.
+If nobody comes, it stops like any idle container. If the start fails, it sets the desired count to 0, or
+ECS would try again for ever; the next player's request starts it once more.
 
 **Stop when idle:** no engine runs and no waiting room is active for 5 minutes.
 1. Write `stopping`, on condition that the state is `ready`. New connections are refused from here on,

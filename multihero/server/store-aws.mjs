@@ -294,7 +294,7 @@ export class AwsStore {
             Bucket: this.#bucket, Key: key(name), Body: body,
         }));
         await Promise.all(FILES.map(async (name) => put(name, await fs.readFile(path.join(dir, name)))));
-        await put(LAST_FILE, '');
+        await put(LAST_FILE, `${id}\n`);
     }
 
     // ---

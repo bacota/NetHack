@@ -166,7 +166,11 @@ export async function startServer({
             sendJson({ res, status: 200, body: {} });
             return;
         }
-        const isRequest = !remoteStore && req.method === 'POST' && req.url === '/api/play';
+        if (remoteStore) {              // the page is elsewhere too
+            res.writeHead(404, HEADERS).end();
+            return;
+        }
+        const isRequest = req.method === 'POST' && req.url === '/api/play';
         (isRequest ? answer : serveFile)(req, res).catch((err) => {
             log(`${req.url}: ${err.message}`);
             if (!res.headersSent)

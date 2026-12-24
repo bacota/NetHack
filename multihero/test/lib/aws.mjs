@@ -19,7 +19,7 @@ const directory = process.env.DYNAMODB_LOCAL ?? path.join(cacheDir, 'dynamodb-lo
 export const isDynamoMissing = existsSync(path.join(directory, 'DynamoDBLocal.jar'))
     ? false : 'needs DynamoDB Local: run test/get-dynamodb-local.sh';
 
-const freePort = () => new Promise((resolve) => {
+export const freePort = () => new Promise((resolve) => {
     const server = createServer().listen(0, '127.0.0.1', () => {
         const { port } = server.address();
         server.close(() => resolve(port));
@@ -106,4 +106,63 @@ export async function startS3() {
         server.close();
     };
     return s3;
+}
+
+// The services that cloud.mjs talks to, as far as it does.  pending: how
+// often Route 53 still says that a change isn't done.  calls: what was asked.
+// before(call) may wait, or return a status to fail with.
+export async function startServices() {
+    const services = { calls: [], pending: 1, before: async () => {} };
+    const send = (res, type, text) => res.writeHead(200, { 'content-type': type }).end(text);
+    const xml = (body) => `<?xml version="1.0"?>${body}`;
+    const change = (status) => `<ChangeInfo><Id>/change/C1</Id><Status>${status}</Status>`
+        + '<SubmittedAt>2026-12-24T00:00:00Z</SubmittedAt></ChangeInfo>';
+    const server = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req)
+            chunks.push(chunk);
+        const body = Buffer.concat(chunks).toString();
+        const { pathname } = new URL(req.url, 'http://x');
+        const call = (name) => {
+            services.calls.push(name);
+            return services.before(name);
+        };
+        let status;
+        if (pathname === '/metadata/task') {
+            send(res, 'application/json', JSON.stringify({ Containers: [{ Networks: [{
+                IPv4Addresses: ['10.0.1.7'], MACAddress: '0a:00:00:00:00:07',
+            }] }] }));
+        } else if (/Action=DescribeNetworkInterfaces/.test(body)) {
+            const isAsked = /10\.0\.1\.7/.test(body) && /0a%3A00%3A00%3A00%3A00%3A07/.test(body);
+            send(res, 'text/xml', xml(`<DescribeNetworkInterfacesResponse><networkInterfaceSet>${isAsked
+                ? '<item><association><publicIp>203.0.113.7</publicIp></association></item>' : ''
+            }</networkInterfaceSet></DescribeNetworkInterfacesResponse>`));
+        } else if (pathname.endsWith('/rrset') || pathname.endsWith('/rrset/')) {
+            const value = (name) => new RegExp(`<${name}>([^<]*)`).exec(body)?.[1];
+            status = await call(`${value('Action')} ${value('Name')} ${value('TTL')} ${value('Value')}`);
+            if (status)
+                res.writeHead(status, { 'content-type': 'text/xml' }).end(xml(
+                    '<ErrorResponse><Error><Code>AccessDenied</Code><Message>not allowed</Message></Error></ErrorResponse>'));
+            else
+                send(res, 'text/xml', xml(`<ChangeResourceRecordSetsResponse>${change('PENDING')
+                }</ChangeResourceRecordSetsResponse>`));
+        } else if (pathname.includes('/change/')) {
+            const isDone = services.pending-- <= 0;
+            send(res, 'text/xml', xml(`<GetChangeResponse>${change(isDone ? 'INSYNC' : 'PENDING')}</GetChangeResponse>`));
+        } else if (/UpdateService$/.test(req.headers['x-amz-target'])) {
+            const { cluster, service, desiredCount } = JSON.parse(body);
+            await call(`${cluster} ${service} ${desiredCount}`);
+            send(res, 'application/x-amz-json-1.1', '{}');
+        } else {
+            services.calls.push(`unknown: ${req.method} ${req.url} ${body}`);
+            res.writeHead(400).end();
+        }
+    });
+    await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    services.url = `http://127.0.0.1:${server.address().port}`;
+    services.stop = () => {
+        server.closeAllConnections();
+        server.close();
+    };
+    return services;
 }

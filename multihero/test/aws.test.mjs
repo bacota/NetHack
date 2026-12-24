@@ -13,13 +13,14 @@ import { play } from '../shared/requests.mjs';
 import { buildEngine } from './lib/build.mjs';
 import { isDynamoMissing, startDynamo, startS3 } from './lib/aws.mjs';
 import { Client } from './lib/client.mjs';
+import {
+    begin, eventually, HEROES, join, OPTIONS, playUntil, rejoin, sleep, turn,
+} from './lib/play.mjs';
 
-const OPTIONS = '!legacy,!tutorial,!tips,!autopickup,pettype:none,time,!safe_wait';
-const HEROES = [{ name: 'Alice', role: 'Valkyrie' }, { name: 'Bob', role: 'Archeologist' }];
 // a test that waits for something forever says so
 const LIMITS = { skip: isDynamoMissing, concurrency: true, timeout: 40_000 };
 const TIMES = {
-    slotTimes: { leaseMs: 3000, renewMs: 500, giveUpMs: 2000, pollMs: 50 },
+    slotTimes: { leaseMs: 9000, renewMs: 1000, giveUpMs: 6000, pollMs: 50 },
     storeTimes: { firstPauseMs: 50 },
 };
 
@@ -28,7 +29,6 @@ let engineDir;
 let topDir;
 let count = 0;
 const running = new Set();
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 before(async () => {
     engineDir = path.join(await buildEngine({ name: 'current' }), 'playground');
@@ -41,16 +41,6 @@ after(async () => {
     dynamo?.stop();
     await fs.rm(topDir, { recursive: true, force: true });
 });
-
-async function eventually(probe, what) {
-    for (let i = 0; i < 400; i++) {
-        const result = await probe();
-        if (result)
-            return result;
-        await sleep(25);
-    }
-    return assert.fail(`timeout: ${what}`);
-}
 
 // Puts a wire between a container and AWS that can be cut.
 function newWire() {
@@ -74,6 +64,7 @@ async function newWorld(t) {
     const registry = new Registry({ client: dynamo.client, table });
     const mine = new Set();
     t.after(async () => {
+        s3.before = async () => {};
         await Promise.all([...mine].filter((c) => running.has(c)).map((c) => c.stop()));
         s3.stop();
     });
@@ -88,7 +79,7 @@ async function newWorld(t) {
             const event = (text) => world.events.push(`${id} ${text}`);
             const container = await startContainer({
                 registry: reach(registry), s3: reach(s3.client), bucket: 'saves', owner: { id, slot: 1 }, gamesDir, engineDir,
-                port: 0, engineEnv: { NH_TESTSEED: '3' }, graceMs: 200, log: (line) => log.push(line),
+                port: 0, engineEnv: { NH_TESTSEED: '3' }, graceMs: 200, log: (line) => line !== 'ready' && log.push(line),
                 cloud: {
                     publish: async () => event('published'),
                     setDesiredCount: async (n) => event(`desired ${n}`),
@@ -109,52 +100,6 @@ async function newWorld(t) {
         saves: () => [...s3.objects.keys()].filter((key) => key.startsWith('games/')),
     };
     return world;
-}
-
-async function join(container, names) {
-    const client = await Client.open(container.url);
-    client.send({ type: 'join', ...names, client: 'terminal' });
-    await client.message('hello');
-    return client;
-}
-
-const turn = (client) => Number(/T:(\d+)/.exec(client.text())?.[1] ?? 0);
-
-// all are at a command
-async function settle(clients) {
-    for (;;) {
-        await Promise.all(clients.map((c) => c.until(() => /T:\d+|--More/.test(c.text()), 'the map')));
-        await Promise.all(clients.map((c) => c.quiet()));
-        const asked = clients.filter((c) => /--More/.test(c.text()));
-        if (!asked.length)
-            return clients;
-        asked.forEach((c) => c.type('\n'));
-    }
-}
-
-async function begin({ world, container, game = 'Game', players = 1 }) {
-    await world.create(game, players);
-    const clients = [];
-    for (const hero of HEROES.slice(0, players)) {
-        const client = await join(container, { game });
-        client.send({ type: 'hero', race: 'human', options: OPTIONS, ...hero });
-        clients.push(client);
-    }
-    return settle(clients);
-}
-
-const rejoin = async (container, { game = 'Game', players = 1 } = {}) => settle(await Promise.all(
-    HEROES.slice(0, players).map(({ name }) => join(container, { game, hero: name }))));
-
-async function playUntil(clients, until) {
-    await Promise.all(clients.map((client) => client.until(() => {
-        if (turn(client) >= until)
-            return true;
-        if (client.latest.waiting?.place === client.place || clients.length === 1)
-            client.type('s');
-        return false;
-    }, `turn ${until}`)));
-    await settle(clients);
 }
 
 const isUploaded = (world, more = () => true) => eventually(async () => {
@@ -298,44 +243,6 @@ describe('games on AWS', LIMITS, () => {
         assert.equal((await world.record('game')).owner.id, 'thief');
     });
 
-    test('the program dies, and goes on with the same container', async (t) => {
-        const world = await newWorld(t);
-        const first = await world.start();
-        const [client] = await begin({ world, container: first });
-        await playUntil([client], 12);
-        const uploaded = await isUploaded(world);
-        // From now on nothing can be uploaded.  What the engine saves when the
-        // program dies is only on the disk, which a copy shows as it was.
-        world.s3.before = async ({ method }) => (method === 'PUT' ? 503 : undefined);
-        client.type('5s');
-        await client.until(() => turn(client) >= 16, 'more turns');
-        const { id } = (await Promise.all((await fs.readdir(first.gamesDir))
-            .filter((name) => !name.startsWith('.')).map(async (name) =>
-                JSON.parse(await fs.readFile(path.join(first.gamesDir, name, 'game.json'), 'utf8')))))[0];
-        const copy = path.join(topDir, `${first.id}-copy`);
-        const at = turn(client);
-        const dir = path.join(first.gamesDir, id);
-        const { mtimeMs } = await fs.stat(path.join(dir, 'save', 'game'));
-        client.type('Sy');
-        await eventually(async () => (await fs.stat(path.join(dir, 'save', 'game'))).mtimeMs > mtimeMs, 'a save');
-        await fs.cp(first.gamesDir, copy, {
-            recursive: true, verbatimSymlinks: true, preserveTimestamps: true,
-        });
-        const file = path.join(copy, id, 'game.json');
-        const journal = JSON.parse(await fs.readFile(file, 'utf8'));
-        await fs.writeFile(file, JSON.stringify({ ...journal, state: 'running', saved: uploaded, pid: undefined }));
-        world.s3.before = async () => {};
-
-        const again = await world.start({ id: first.id, gamesDir: copy });
-        const [back] = await rejoin(again);
-        assert.ok(turn(back) >= at, `${turn(back)} ${at}: nothing is lost`);
-        const recovered = await isUploaded(world, (saved) => saved.object !== uploaded.object);
-        assert.ok(recovered.turn >= at);
-        await back.close();
-        await again.stop();
-        await first.stop();
-    });
-
     test('uploads that fail are repeated, and the players are told', async (t) => {
         const world = await newWorld(t);
         const container = await world.start({ storeTimes: { firstPauseMs: 20, troubleMs: 150 } });
@@ -419,9 +326,9 @@ describe('games on AWS', LIMITS, () => {
 describe('the container', LIMITS, () => {
     test('stops when nobody plays, in the right order', async (t) => {
         const world = await newWorld(t);
-        const container = await world.start({ lingerMs: 300 });
+        const container = await world.start({ lingerMs: 1500 });
         const [client] = await begin({ world, container });
-        await sleep(500);
+        await sleep(2000);
         assert.deepEqual(world.events, [`${container.id} published`]);
         const find = () => world.registry.findServer({ slot: 1, start: async () => world.events.push('start') });
         assert.equal(await find(), 'ready');
